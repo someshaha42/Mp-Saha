@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Palette
@@ -44,9 +45,12 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -76,8 +80,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.fonts.FontClassification
+import com.example.fonts.FontImportProgress
 import com.example.fonts.FontMetadata
 import com.example.fonts.FontRenderEngine
+import com.example.fonts.FontSource
 import com.example.model.EditorLayer
 import com.example.model.GroupLayer
 import com.example.model.ImageLayer
@@ -85,6 +91,7 @@ import com.example.model.TextLayer
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioPurple
+import com.example.ui.theme.StudioTeal
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -202,7 +209,10 @@ fun FontBrowserToolPanel(
     onUpdateTextSizeFinished: () -> Unit = {},
     onImportFontsClick: () -> Unit,
     onImportArchiveClick: () -> Unit,
-    onOpenFullFontLibrary: () -> Unit
+    onOpenFullFontLibrary: () -> Unit,
+    importProgress: FontImportProgress = FontImportProgress(),
+    onDeleteFont: ((String) -> Unit)? = null,
+    onClearImportStatus: () -> Unit = {}
 ) {
     val activeFontId = selectedTextLayer?.fontId ?: selectedFontId
     val previewColor = MaterialTheme.colorScheme.onSurface
@@ -213,7 +223,7 @@ fun FontBrowserToolPanel(
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Header + Single top-right Import button (handles ZIP/RAR/7Z/TTF/OTF/TTC/WOFF automatically)
+        // Header + Single top-right Import button (handles ZIP/RAR/7Z/TTF/OTF/TTC/WOFF/TXT automatically)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -234,6 +244,54 @@ fun FontBrowserToolPanel(
                 Icon(Icons.Rounded.Add, contentDescription = "Import Font", modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Import", maxLines = 1)
+            }
+        }
+
+        if (importProgress.isImporting || importProgress.summaryMessage != null) {
+            Card(
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (importProgress.isImporting) {
+                        Text(
+                            text = "${importProgress.currentFile} (${importProgress.processed}/${importProgress.total})",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        LinearProgressIndicator(
+                            progress = {
+                                if (importProgress.total > 0)
+                                    importProgress.processed.toFloat() / importProgress.total
+                                else 0f
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = importProgress.summaryMessage.orEmpty(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = StudioTeal,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = onClearImportStatus,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("OK")
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -289,13 +347,28 @@ fun FontBrowserToolPanel(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            if (isSelected) {
-                                Icon(
-                                    Icons.Rounded.CheckCircle,
-                                    contentDescription = "Selected",
-                                    tint = StudioAzure,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (font.source == FontSource.IMPORTED && !font.isDefaultMandatory && onDeleteFont != null) {
+                                    IconButton(
+                                        onClick = { onDeleteFont(font.id) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Delete Font",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        Icons.Rounded.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = StudioAzure,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
 

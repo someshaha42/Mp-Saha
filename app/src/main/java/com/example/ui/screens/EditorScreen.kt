@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -52,7 +53,6 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FontDownload
@@ -84,13 +84,16 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -110,6 +113,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -121,6 +126,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -160,7 +167,6 @@ import com.example.ui.components.PositionToolPanel
 import com.example.ui.components.RotateTransformPanel
 import com.example.ui.components.SaveExportDialog
 import com.example.ui.components.SpacingToolPanel
-import com.example.ui.components.TextToolPanel
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioCoral
@@ -215,6 +221,8 @@ fun EditorScreen(
     val fonts by viewModel.fonts.collectAsStateWithLifecycle()
     val fontsRecentToOld by viewModel.fontsRecentToOld.collectAsStateWithLifecycle()
     val selectedFontId by viewModel.selectedFontId.collectAsStateWithLifecycle()
+    val fontImportProgress by viewModel.fontImportProgress.collectAsStateWithLifecycle()
+    val isInlineTextEditing by viewModel.isInlineTextEditing.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val transformLocks by viewModel.transformLocks.collectAsStateWithLifecycle()
     val snapGuides by viewModel.snapGuides.collectAsStateWithLifecycle()
@@ -230,7 +238,16 @@ fun EditorScreen(
     var showCreatorColorPalette by remember { mutableStateOf(false) }
 
     val density = LocalDensity.current
-    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(isInlineTextEditing) {
+        if (!isInlineTextEditing) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
 
     // Multi-stage Android Back behavior: never quit app directly when panels/options are open
     BackHandler {
@@ -250,6 +267,9 @@ fun EditorScreen(
             showExportDialog -> {
                 viewModel.clearExportFeedback()
                 showExportDialog = false
+            }
+            isInlineTextEditing -> {
+                viewModel.confirmTextBox()
             }
             activeThreeDotSection != ThreeDotSheetSection.NONE -> {
                 activeThreeDotSection = ThreeDotSheetSection.NONE
@@ -305,7 +325,6 @@ fun EditorScreen(
     val selectedImageLayer = (selectedLayer as? ImageLayer)
         ?: document.layers.filterIsInstance<ImageLayer>().lastOrNull()
     val activeFont = fonts.firstOrNull { it.id == (selectedTextLayer?.fontId ?: selectedFontId) }
-    val isClearTypingMode = isImeVisible && activeToolDrawer == ToolDrawerTab.TEXT
     val motionSpecs = rememberUiMotionSpecs()
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -571,10 +590,9 @@ fun EditorScreen(
             val spareVerticalDp = (availH - estimatedCanvasH).coerceAtLeast(0.dp)
             val isSpaciousLandscapeCanvas = canvasRatio > 1.15f && spareVerticalDp > 220.dp
             val centerCanvasInSpaciousLandscape = isSpaciousLandscapeCanvas && activeToolDrawer == ToolDrawerTab.NONE
-            val bottomBarReserveDp = if (isClearTypingMode) 0.dp else 72.dp
+            val bottomBarReserveDp = 72.dp
             val maxSafeDrawerHeight = (availH - bottomBarReserveDp - 120.dp).coerceAtLeast(96.dp)
             val dockedPanelHeight = when {
-                isClearTypingMode -> 136.dp
                 activeToolDrawer == ToolDrawerTab.POSITION -> (availH * 0.27f).coerceIn(168.dp, 200.dp)
                 activeToolDrawer == ToolDrawerTab.FORMAT -> (availH * 0.34f).coerceIn(210.dp, 250.dp)
                 activeToolDrawer == ToolDrawerTab.OUTLINE -> (availH * 0.34f).coerceIn(196.dp, 260.dp)
@@ -622,12 +640,13 @@ fun EditorScreen(
                         isEyedropperActive = isEyedropperActive,
                         draftText = draftText,
                         draftTextStyle = draftTextStyle,
-                        isDraftTextPreview = (activeToolDrawer == ToolDrawerTab.TEXT || activeToolDrawer == ToolDrawerTab.FONT) && document.selectedLayerId == null,
+                        isDraftTextPreview = (isInlineTextEditing || activeToolDrawer == ToolDrawerTab.FONT || draftText.isNotBlank()) && document.selectedLayerId == null,
                         onCanvasViewportTransform = { zoomDelta, dx, dy ->
                             viewModel.updateCanvasViewportTransform(zoomDelta, dx, dy)
                         },
                         onSelectLayer = { viewModel.selectLayer(it) },
                         onLayerTapped = { viewModel.onCanvasLayerTapped(it) },
+                        onLayerDoubleTapped = { viewModel.onCanvasLayerDoubleTapped(it) },
                         onEmptyCanvasTap = { viewModel.onEmptyCanvasAreaTapped() },
                         onDeleteLayer = { viewModel.deleteLayer(it) },
                         onDuplicateLayer = { viewModel.duplicateLayer(it) },
@@ -712,9 +731,9 @@ fun EditorScreen(
                         .pointerInput(Unit) { detectTapGestures { } }
                         .testTag("bottom_dock_area")
                 ) {
-                    // Always-visible Horizontal Layer Strip whenever NO tool option panel is open
+                    // Always-visible Horizontal Layer Strip whenever NO tool option panel or inline keyboard is open
                     AnimatedVisibility(
-                        visible = activeToolDrawer == ToolDrawerTab.NONE && !isCreatorViewActive,
+                        visible = activeToolDrawer == ToolDrawerTab.NONE && !isInlineTextEditing && !isCreatorViewActive,
                         enter = expandVertically(animationSpec = tween(motionSpecs.panelEnterMs)),
                         exit = shrinkVertically(animationSpec = tween(motionSpecs.panelExitMs))
                     ) {
@@ -727,8 +746,62 @@ fun EditorScreen(
                         )
                     }
 
+                    // Minimal Inline Text Input Bar (opens ONLY on double-tap of text or Text+, keeps bottom tabs visible)
+                    if (isInlineTextEditing) {
+                        LaunchedEffect(Unit) {
+                            focusRequester.requestFocus()
+                            keyboardController?.show()
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 3.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                                    shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                                )
+                                .pointerInput(Unit) { detectTapGestures { } }
+                                .testTag("inline_text_editor_bar")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = selectedTextLayer?.text ?: draftText,
+                                    onValueChange = { viewModel.updateSelectedTextTransient(it) },
+                                    placeholder = { Text("Enter text...") },
+                                    maxLines = 3,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .focusRequester(focusRequester)
+                                        .testTag("text_layer_editor_input")
+                                )
+                                FilledIconButton(
+                                    onClick = {
+                                        viewModel.confirmTextBox()
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
+                                    },
+                                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = StudioEmerald),
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("text_confirm_button")
+                                ) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "Confirm Text", tint = Color.White)
+                                }
+                            }
+                        }
+                    }
+
                     // Docked Non-Floating Tool Option Panel (top capped below canvas, scrollable top-to-bottom inside)
-                    if (activeToolDrawer != ToolDrawerTab.NONE) {
+                    if (activeToolDrawer != ToolDrawerTab.NONE && activeToolDrawer != ToolDrawerTab.TEXT) {
                         if (activeToolDrawer == ToolDrawerTab.THREE_D) {
                             if (selectedLayer != null) {
                                 DockedThreeDControllerPanel(
@@ -786,7 +859,7 @@ fun EditorScreen(
                                             .weight(1f)
                                             .fillMaxWidth()
                                             .verticalScroll(rememberScrollState())
-                                            .padding(top = 2.dp, bottom = if (isClearTypingMode) 2.dp else 8.dp)
+                                            .padding(top = 2.dp, bottom = 8.dp)
                                     ) {
                                     when (activeToolDrawer) {
                                         ToolDrawerTab.CROP -> {
@@ -866,7 +939,10 @@ fun EditorScreen(
                                                 },
                                                 onImportFontsClick = onImportFontsClick,
                                                 onImportArchiveClick = onImportArchiveClick,
-                                                onOpenFullFontLibrary = onOpenFontLibrary
+                                                onOpenFullFontLibrary = onOpenFontLibrary,
+                                                importProgress = fontImportProgress,
+                                                onDeleteFont = { viewModel.deleteImportedFont(it) },
+                                                onClearImportStatus = { viewModel.fontRepository.clearImportProgressMessage() }
                                             )
                                         }
                                         ToolDrawerTab.PHOTO -> Unit
@@ -901,22 +977,7 @@ fun EditorScreen(
                                                 }
                                             )
                                         }
-                                        ToolDrawerTab.TEXT -> {
-                                            TextToolPanel(
-                                                selectedTextLayer = selectedTextLayer,
-                                                draftText = draftText,
-                                                draftStyle = draftTextStyle,
-                                                activeFont = activeFont,
-                                                onTextChangeLive = { viewModel.updateSelectedTextTransient(it) },
-                                                onConfirmText = { viewModel.confirmTextBox() },
-                                                onCycleTextCase = { viewModel.cycleTextCase() },
-                                                onOpenFontLibrary = onOpenFontLibrary,
-                                                onUpdateTextLayer = { viewModel.updateSelectedTextLayer(it) },
-                                                onUpdateTextLayerTransient = { viewModel.updateSelectedTextLayerTransient(it) },
-                                                onEndTransaction = { viewModel.endTransformTransaction() },
-                                                isCompactImeMode = isClearTypingMode
-                                            )
-                                        }
+                                        ToolDrawerTab.TEXT -> Unit
                                         ToolDrawerTab.ADJUST -> {
                                             AdjustToolPanel(
                                                 selectedImageLayer = selectedImageLayer,
@@ -978,32 +1039,32 @@ fun EditorScreen(
                         }
                     }
 
-                    // Original-Size Context-Sensitive Bottom Tool Bar (hidden visually via alpha in Creator View while remaining interactive)
-                    AnimatedVisibility(visible = !isClearTypingMode) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
+                    // Original-Size Context-Sensitive Bottom Tool Bar (stays visible even during inline text typing; hidden visually via alpha in Creator View)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
+                    ) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 4.dp
                         ) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                            val isInTextMode = isInlineTextEditing || selectedLayer is TextLayer ||
+                                (document.selectedLayerId == null && (draftText.isNotBlank() || activeToolDrawer == ToolDrawerTab.FONT))
+                            val isPhotoSelected = selectedLayer is ImageLayer
 
-                            Surface(
-                                color = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 4.dp
-                            ) {
-                                val isInTextMode = activeToolDrawer == ToolDrawerTab.TEXT || selectedLayer is TextLayer
-                                val isPhotoSelected = selectedLayer is ImageLayer
-
-                                val dockTools = when {
-                                    isInTextMode -> listOf(
-                                        DockToolSpec(
-                                            id = "dock_edit_text",
-                                            icon = Icons.Rounded.Edit,
-                                            label = "Edit",
-                                            selected = activeToolDrawer == ToolDrawerTab.TEXT,
-                                            tag = "bottom_tool_edit_text",
-                                            onClick = { viewModel.openTextToolDrawer() }
-                                        ),
+                            val dockTools = when {
+                                isInTextMode -> listOf(
+                                    DockToolSpec(
+                                        id = "dock_font",
+                                        icon = Icons.Rounded.FontDownload,
+                                        label = "Font",
+                                        selected = activeToolDrawer == ToolDrawerTab.FONT,
+                                        tag = "bottom_tool_font",
+                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.FONT) }
+                                    ),
                                         DockToolSpec(
                                             id = "dock_color",
                                             icon = Icons.Rounded.Palette,
@@ -1105,7 +1166,7 @@ fun EditorScreen(
                                             id = "dock_text_plus",
                                             icon = Icons.Rounded.Title,
                                             label = "Text+",
-                                            selected = activeToolDrawer == ToolDrawerTab.TEXT,
+                                            selected = isInlineTextEditing,
                                             tag = "bottom_tool_text_plus",
                                             onClick = { viewModel.startNewTextDraft() }
                                         )
@@ -1182,7 +1243,6 @@ fun EditorScreen(
                             }
                         }
                     }
-                }
 
                 if (centerCanvasInSpaciousLandscape) {
                     Spacer(modifier = Modifier.weight(0.72f))
@@ -1734,7 +1794,6 @@ private fun tabLabelForId(tabId: String): String = when (tabId) {
     "top_lock_z" -> "Zoom (Z)"
     "top_lock_r" -> "Rotate (R)"
     "top_lock_p" -> "Move (P)"
-    "dock_edit_text" -> "Edit Text"
     "dock_color" -> "Color"
     "dock_font" -> "Font"
     "dock_rotate" -> "Rotate"

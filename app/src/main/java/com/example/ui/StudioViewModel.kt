@@ -225,6 +225,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _isMultiSelectMode = MutableStateFlow(false)
     val isMultiSelectMode: StateFlow<Boolean> = _isMultiSelectMode.asStateFlow()
 
+    private val _isInlineTextEditing = MutableStateFlow(false)
+    val isInlineTextEditing: StateFlow<Boolean> = _isInlineTextEditing.asStateFlow()
+
     private val _draftText = MutableStateFlow("")
     val draftText: StateFlow<String> = _draftText.asStateFlow()
 
@@ -329,6 +332,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openToolDrawer(tab: ToolDrawerTab) {
         endTransformTransaction()
+        if (_isInlineTextEditing.value) {
+            if (_document.value.selectedLayerId == null && _draftText.value.isNotBlank()) {
+                confirmTextBox()
+            } else {
+                _isInlineTextEditing.value = false
+            }
+        }
         val prevTab = _activeToolDrawer.value
         val nextTab = if (prevTab == tab) ToolDrawerTab.NONE else tab
         _isCornerPinAddPointMode.value = false
@@ -392,6 +402,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun onEmptyCanvasAreaTapped() {
         _showProjectsDrawer.value = false
         _eyedropperTarget.value = EyedropperTarget.NONE
+        if (_isInlineTextEditing.value) {
+            confirmTextBox()
+            return
+        }
         val currentTab = _activeToolDrawer.value
         if (currentTab == ToolDrawerTab.CORNER_PIN) {
             // Corner Pin stays open until the user taps its Confirm button or switches tabs.
@@ -419,6 +433,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun dismissAllOverlaysAndSelection() {
         _showProjectsDrawer.value = false
         _eyedropperTarget.value = EyedropperTarget.NONE
+        if (_isInlineTextEditing.value) {
+            confirmTextBox()
+            return
+        }
         if (_activeToolDrawer.value == ToolDrawerTab.TEXT &&
             _document.value.selectedLayerId == null &&
             _draftText.value.isNotBlank()
@@ -936,10 +954,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 return
             }
         }
+        if (_isInlineTextEditing.value && _document.value.selectedLayerId != layerId) {
+            _isInlineTextEditing.value = false
+        }
         selectLayer(layerId)
-        if (_isMultiSelectMode.value) return
-        if (targetLayer is TextLayer && currentTab == ToolDrawerTab.NONE) {
-            _activeToolDrawer.value = ToolDrawerTab.TEXT
+    }
+
+    fun onCanvasLayerDoubleTapped(layerId: String) {
+        val targetLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
+        if (_isMultiSelectMode.value) {
+            _isMultiSelectMode.value = false
+        }
+        if (targetLayer is TextLayer) {
+            selectLayer(layerId)
+            _activeToolDrawer.value = ToolDrawerTab.NONE
+            _isInlineTextEditing.value = true
         }
     }
 
@@ -1124,8 +1153,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun startNewTextDraft() {
-        if (_activeToolDrawer.value == ToolDrawerTab.TEXT && _document.value.selectedLayerId == null) {
-            closeToolDrawer()
+        if (_isInlineTextEditing.value && _document.value.selectedLayerId == null) {
+            cancelInlineTextEditing()
             return
         }
         lastAppliedCaseMode = null
@@ -1138,7 +1167,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             selectedLayerId = null,
             selectionOrder = emptyList()
         )
-        _activeToolDrawer.value = ToolDrawerTab.TEXT
+        _activeToolDrawer.value = ToolDrawerTab.NONE
+        _isInlineTextEditing.value = true
+    }
+
+    fun cancelInlineTextEditing() {
+        _isInlineTextEditing.value = false
+        if (_document.value.selectedLayerId == null) {
+            _draftText.value = ""
+            lastAppliedCaseMode = null
+        }
     }
 
     fun updateDraftText(text: String) {
@@ -1155,12 +1193,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val selected = findLayerRecursive(current.layers, current.selectedLayerId)
         if (selected is TextLayer) {
             saveProjectToHistory(silent = true)
+            _isInlineTextEditing.value = false
             _activeToolDrawer.value = ToolDrawerTab.NONE
             _isMultiSelectMode.value = false
-            _document.value = _document.value.copy(
-                selectedLayerId = null,
-                selectionOrder = emptyList()
-            )
             return
         }
 
@@ -1169,6 +1204,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             // Do not add empty unconfirmed draft text
             _draftText.value = ""
             lastAppliedCaseMode = null
+            _isInlineTextEditing.value = false
             _activeToolDrawer.value = ToolDrawerTab.NONE
             return
         }
@@ -1194,6 +1230,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         _draftText.value = ""
         lastAppliedCaseMode = null
+        _isInlineTextEditing.value = false
         _activeToolDrawer.value = ToolDrawerTab.NONE
     }
 

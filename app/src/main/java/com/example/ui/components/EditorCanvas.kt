@@ -128,6 +128,7 @@ fun EditorCanvasViewport(
     isCreatorViewActive: Boolean = false,
     creatorViewMaskColorArgb: Long = 0xFF00FF00L,
     transformLocks: TransformLockState = TransformLockState(),
+    snapGuides: com.example.ui.CanvasSnapGuidesState = com.example.ui.CanvasSnapGuidesState(),
     canvasZoom: Float,
     canvasPan: Pair<Float, Float>,
     isEyedropperActive: Boolean,
@@ -137,6 +138,7 @@ fun EditorCanvasViewport(
     onCanvasViewportTransform: (zoomDelta: Float, panDx: Float, panDy: Float) -> Unit,
     onSelectLayer: (String?) -> Unit,
     onLayerTapped: (String) -> Unit = onSelectLayer,
+    onLayerDoubleTapped: (String) -> Unit = {},
     onEmptyCanvasTap: () -> Unit = { onSelectLayer(null) },
     onDeleteLayer: (String) -> Unit = {},
     onDuplicateLayer: (String) -> Unit = {},
@@ -178,6 +180,7 @@ fun EditorCanvasViewport(
     onUpdateCropTransient: ((ImageCropRect) -> ImageCropRect) -> Unit = {},
     onCommitCrop: ((ImageCropRect) -> ImageCropRect) -> Unit = {},
     onEyedropperTap: (normX: Float, normY: Float) -> Unit,
+    onCanvasViewportSizeChanged: (Float, Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val ratio = document.canvas.ratioFloat
@@ -393,8 +396,11 @@ fun EditorCanvasViewport(
         Box(
             modifier = boxModifier
                 .onSizeChanged { sz ->
-                    canvasBoxWpx = sz.width.toFloat().coerceAtLeast(1f)
-                    canvasBoxHpx = sz.height.toFloat().coerceAtLeast(1f)
+                    val w = sz.width.toFloat().coerceAtLeast(1f)
+                    val h = sz.height.toFloat().coerceAtLeast(1f)
+                    canvasBoxWpx = w
+                    canvasBoxHpx = h
+                    onCanvasViewportSizeChanged(w, h)
                 }
                 .graphicsLayer {
                     scaleX = canvasZoom
@@ -490,6 +496,7 @@ fun EditorCanvasViewport(
                             isEyedropperActive = isEyedropperActive,
                             onSelectLayer = onSelectLayer,
                             onLayerTapped = onLayerTapped,
+                            onLayerDoubleTapped = onLayerDoubleTapped,
                             onDeleteLayer = onDeleteLayer,
                             onDuplicateLayer = onDuplicateLayer,
                             onFlipHorizontalLayer = onFlipHorizontalLayer,
@@ -539,6 +546,7 @@ fun EditorCanvasViewport(
                             isEyedropperActive = false,
                             onSelectLayer = {},
                             onLayerTapped = {},
+                            onLayerDoubleTapped = {},
                             onDeleteLayer = {},
                             onDuplicateLayer = {},
                             onFlipHorizontalLayer = {},
@@ -554,6 +562,23 @@ fun EditorCanvasViewport(
                             onUpdateCropTransient = {},
                             onCommitCrop = {}
                         )
+                    }
+                }
+            }
+
+            if (!isPreviewMirror && snapGuides.isTransforming &&
+                (snapGuides.verticalCenterSnapped || snapGuides.horizontalCenterSnapped)
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val guideColor = StudioAzure.copy(alpha = 0.85f)
+                    val strokeW = 1.5.dp.toPx()
+                    if (snapGuides.verticalCenterSnapped) {
+                        val cx = size.width / 2f
+                        drawLine(guideColor, Offset(cx, 0f), Offset(cx, size.height), strokeWidth = strokeW)
+                    }
+                    if (snapGuides.horizontalCenterSnapped) {
+                        val cy = size.height / 2f
+                        drawLine(guideColor, Offset(0f, cy), Offset(size.width, cy), strokeWidth = strokeW)
                     }
                 }
             }
@@ -622,6 +647,7 @@ private fun RenderCanvasLayerNode(
     isEyedropperActive: Boolean,
     onSelectLayer: (String?) -> Unit,
     onLayerTapped: (String) -> Unit,
+    onLayerDoubleTapped: (String) -> Unit,
     onDeleteLayer: (String) -> Unit,
     onDuplicateLayer: (String) -> Unit,
     onFlipHorizontalLayer: (String) -> Unit,
@@ -713,8 +739,15 @@ private fun RenderCanvasLayerNode(
             }
         } else {
             Modifier
-                .pointerInput(interactiveTargetId, isEyedropperActive) {
-                    detectTapGestures(onTap = { onLayerTapped(interactiveTargetId) })
+                .pointerInput(interactiveTargetId, isEyedropperActive, liveTargetLayer is TextLayer) {
+                    if (liveTargetLayer is TextLayer) {
+                        detectTapGestures(
+                            onTap = { onLayerTapped(interactiveTargetId) },
+                            onDoubleTap = { onLayerDoubleTapped(interactiveTargetId) }
+                        )
+                    } else {
+                        detectTapGestures(onTap = { onLayerTapped(interactiveTargetId) })
+                    }
                 }
                 .pointerInput(interactiveTargetId, effectiveLocked, canvasWpx, canvasHpx) {
                     if (effectiveLocked) return@pointerInput
@@ -1085,6 +1118,7 @@ private fun RenderCanvasLayerNode(
                                         isEyedropperActive = isEyedropperActive,
                                         onSelectLayer = onSelectLayer,
                                         onLayerTapped = onLayerTapped,
+                                        onLayerDoubleTapped = onLayerDoubleTapped,
                                         onDeleteLayer = onDeleteLayer,
                                         onDuplicateLayer = onDuplicateLayer,
                                         onFlipHorizontalLayer = onFlipHorizontalLayer,

@@ -462,17 +462,20 @@ class PixelForgeEngineTest {
 
         // Blank text + checkmark must not add a layer
         vm.startNewTextDraft()
-        assertEquals(ToolDrawerTab.TEXT, vm.activeToolDrawer.value)
+        assertTrue(vm.isInlineTextEditing.value)
+        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
         vm.confirmTextBox()
         assertEquals(0, vm.document.value.layers.size)
+        assertFalse(vm.isInlineTextEditing.value)
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
 
-        // Typed draft + Back/Dismiss without checkmark must not add a layer
+        // Typed draft + Cancel without checkmark must not add a layer
         vm.startNewTextDraft()
         vm.updateDraftText("Unsaved Draft")
-        vm.closeToolDrawer()
+        vm.cancelInlineTextEditing()
         assertEquals(0, vm.document.value.layers.size)
         assertEquals("", vm.draftText.value)
+        assertFalse(vm.isInlineTextEditing.value)
 
         // Typed draft + checkmark adds 1 layer
         vm.startNewTextDraft()
@@ -615,13 +618,19 @@ class PixelForgeEngineTest {
         val id1 = vm.addTextLayer("Hello")!!
         val id2 = vm.addTextLayer("World")!!
 
-        // Tapping existing text opens Text tool drawer; confirming edits deselects it
+        // Single-tapping existing text selects it WITHOUT opening keyboard/inline editor; double-tap opens inline editor; check closes keyboard while keeping selection
         vm.onCanvasLayerTapped(id1)
         assertEquals(id1, vm.document.value.selectedLayerId)
-        assertEquals(ToolDrawerTab.TEXT, vm.activeToolDrawer.value)
-        vm.confirmTextBox()
+        assertFalse(vm.isInlineTextEditing.value)
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
-        assertEquals(null, vm.document.value.selectedLayerId)
+
+        vm.onCanvasLayerDoubleTapped(id1)
+        assertEquals(id1, vm.document.value.selectedLayerId)
+        assertTrue(vm.isInlineTextEditing.value)
+        vm.confirmTextBox()
+        assertFalse(vm.isInlineTextEditing.value)
+        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
+        assertEquals(id1, vm.document.value.selectedLayerId)
 
         // Holding first layer immediately enters multi-select mode cleanly
         vm.enterMultiSelectWithLayer(id1)
@@ -1205,7 +1214,7 @@ class PixelForgeEngineTest {
         // Start a new text draft and type non-blank text, then dismiss globally
         vm.startNewTextDraft()
         vm.updateDraftText("Saved Global Dismiss")
-        assertEquals(ToolDrawerTab.TEXT, vm.activeToolDrawer.value)
+        assertTrue(vm.isInlineTextEditing.value)
 
         vm.dismissAllOverlaysAndSelection()
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)

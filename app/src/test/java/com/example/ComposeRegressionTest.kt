@@ -209,15 +209,15 @@ class ComposeRegressionTest {
         assertTrue(vm.transformLocks.value.stretchLocked)
         assertFalse(vm.transformLocks.value.zoomLocked)
 
-        // Enter Text mode -> + New is gone inside panel, main workspace tools hidden, text tools + Rotate shown
+        // Enter Text mode -> Edit button removed, Font is first tab, text tools shown, main workspace tools hidden
         composeRule.onNodeWithTag("bottom_tool_text_plus").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("text_new_layer_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("bottom_tool_edit_text").assertIsDisplayed()
-        composeRule.onNodeWithTag("bottom_tool_color").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_edit_text").assertDoesNotExist()
         composeRule.onNodeWithTag("bottom_tool_font").assertIsDisplayed()
-        composeRule.onNodeWithTag("bottom_tool_rotate").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_color").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_format").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_photo").assertDoesNotExist()
         composeRule.onNodeWithTag("bottom_tool_shapes").assertDoesNotExist()
         composeRule.onNodeWithTag("bottom_tool_draw").assertDoesNotExist()
@@ -304,9 +304,10 @@ class ComposeRegressionTest {
         }
 
         composeRule.waitForIdle()
-        // Bottom bar no longer contains Corner Pin, 3D, or a second pager page
-        composeRule.onNodeWithTag("bottom_tool_edit_text").assertIsDisplayed()
-        composeRule.onNodeWithTag("bottom_tool_rotate").assertIsDisplayed()
+        // Bottom bar exposes Font first, removes Edit, and has no Corner Pin / 3D / second pager page
+        composeRule.onNodeWithTag("bottom_tool_edit_text").assertDoesNotExist()
+        composeRule.onNodeWithTag("bottom_tool_font").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_color").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_pager").assertDoesNotExist()
         composeRule.onNodeWithTag("bottom_tool_corner_pin").assertDoesNotExist()
         composeRule.onNodeWithTag("bottom_tool_3d").assertDoesNotExist()
@@ -624,7 +625,7 @@ class ComposeRegressionTest {
         vm.createNewProject()
         vm.selectCanvasPreset(CanvasDimensions.PORTRAIT_9_16)
         vm.addTextLayer("Pager Test")
-        vm.openToolDrawer(ToolDrawerTab.TEXT)
+        vm.openToolDrawer(ToolDrawerTab.FONT)
 
         composeRule.setContent {
             PixelForgeTheme {
@@ -709,13 +710,22 @@ class ComposeRegressionTest {
 
         composeRule.waitForIdle()
 
-        // 1. Live Draft Text Preview: opens Text panel without inserting layer yet, renders live preview on canvas
+        // 1. Live Draft Text Preview: opens inline text editor bar without inserting layer yet, renders live preview on canvas
         composeRule.onNodeWithTag("bottom_tool_text_plus").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inline_text_editor_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("text_layer_editor_input").performTextInput("Live Preview")
         composeRule.waitForIdle()
         assertEquals(0, vm.document.value.layers.size)
         composeRule.onNodeWithTag("draft_text_live_preview").assertIsDisplayed()
+
+        // Confirm draft text -> creates 1 layer and keeps bottom text tabs visible; Font tab opens docked drawer below canvas
+        composeRule.onNodeWithTag("text_confirm_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, vm.document.value.layers.size)
+        assertFalse(vm.isInlineTextEditing.value)
+        composeRule.onNodeWithTag("bottom_tool_font").performClick()
+        composeRule.waitForIdle()
 
         // Docked tool drawer sits strictly below canvas without floating drag/resize handles
         val canvasBounds = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
@@ -729,6 +739,8 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("tool_drawer_resize_tr").assertDoesNotExist()
         composeRule.onNodeWithTag("tool_drawer_resize_bl").assertDoesNotExist()
         composeRule.onNodeWithTag("tool_drawer_resize_br").assertDoesNotExist()
+        composeRule.onNodeWithTag("bottom_tool_font").performClick()
+        composeRule.waitForIdle()
 
         // 2. Preview Window & Background options are removed from 3-Dot Menu
         composeRule.onNodeWithTag("floating_preview_window").assertDoesNotExist()
@@ -745,9 +757,7 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
 
-        // Confirm draft text -> creates 1 layer
-        composeRule.onNodeWithTag("text_confirm_button").performClick()
-        composeRule.waitForIdle()
+        // Confirming empty/already-committed state keeps 1 layer
         assertEquals(1, vm.document.value.layers.size)
 
         // 3. Sticky Zoom Mode & Layers Drawer stay open when tapping empty theme background
