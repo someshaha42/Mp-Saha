@@ -179,10 +179,15 @@ object LayerEffectsHelper {
         } else 0f
         val glowPad = if (hasGlow) spreadPx + glowBlurPx * 1.45f + 8f else 0f
         val accentOutlinePx = if (hasAccent && (accent.mode == LayerAccentMode.OUTLINE || accent.mode == LayerAccentMode.REVERSE_OUTLINE)) {
-            (accent.outlineWidth * effectScale).coerceIn(1f, 90f)
+            if (accent.mode == LayerAccentMode.OUTLINE && accent.outlineWidth <= 0.05f) 0f
+            else (accent.outlineWidth * effectScale).coerceIn(0.5f, 120f)
         } else 0f
         val accentBgPadPx = if (hasAccent && (accent.mode == LayerAccentMode.BACKGROUND || accent.mode == LayerAccentMode.REVERSE_BACKGROUND)) {
-            (accent.bgPadding * effectScale).coerceIn(2f, 120f)
+            if (accent.mode == LayerAccentMode.BACKGROUND) {
+                ((accent.bgPadding + accent.bgCornerRadius * 0.16f) * effectScale).coerceIn(0f, 120f)
+            } else {
+                (accent.bgPadding * effectScale).coerceIn(2f, 120f)
+            }
         } else 0f
         val accentShadowDistPx = if (hasAccent && accent.mode == LayerAccentMode.SHADOW) {
             (accent.shadowDistance * effectScale).coerceIn(0f, 120f)
@@ -294,7 +299,7 @@ object LayerEffectsHelper {
         if (hasAccent && alphaMask != null) {
             val accentColorInt = accent.accentColorArgb.toInt()
             when (accent.mode) {
-                LayerAccentMode.OUTLINE -> {
+                LayerAccentMode.OUTLINE -> if (accentOutlinePx > 0.05f) {
                     val accentStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                         colorFilter = PorterDuffColorFilter(accentColorInt, PorterDuff.Mode.SRC_IN)
                     }

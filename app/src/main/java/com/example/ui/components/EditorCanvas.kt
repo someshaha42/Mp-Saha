@@ -244,9 +244,7 @@ fun EditorCanvasViewport(
                                 }
                                 if (!childConsumedOrMulti && !pastSlop && releasedChange != null) {
                                     releasedChange.consume()
-                                    if (!liveCornerPinMode) {
-                                        onEmptyCanvasTap()
-                                    }
+                                    onEmptyCanvasTap()
                                 }
                             }
                         }
@@ -448,9 +446,7 @@ fun EditorCanvasViewport(
                                     }
                                     if (!gestureStarted && !childConsumedOrMulti && !pastTapSlop && releasedChange != null) {
                                         releasedChange.consume()
-                                        if (!liveCornerPinMode) {
-                                            onEmptyCanvasTap()
-                                        }
+                                        onEmptyCanvasTap()
                                     }
                                 } finally {
                                     if (gestureStarted) {
@@ -1707,7 +1703,7 @@ private fun RenderCanvasLayerNode(
                                 com.example.model.LayerAccentMode.OUTLINE,
                                 com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
                                 com.example.model.LayerAccentMode.BACKGROUND,
-                                com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding * 1.7f + 10f
+                                com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> (layer.accent.bgPadding + layer.accent.bgCornerRadius * 0.16f) * 1.7f + 10f
                                 com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowDistance + layer.accent.shadowBlur * 1.5f + 8f
                                 com.example.model.LayerAccentMode.NONE -> 0f
                             }
@@ -2250,7 +2246,7 @@ private fun CornerPinHandlesOverlay(
     )
     val invScaleX = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
     val invScaleY = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
-    val handleSizeDp = 36.dp
+    val handleSizeDp = 48.dp
     val handleHalfPx = with(LocalDensity.current) { (handleSizeDp / 2f).toPx() }
     val pinHandleSizeDp = 30.dp
     val pinHalfPx = with(LocalDensity.current) { (pinHandleSizeDp / 2f).toPx() }

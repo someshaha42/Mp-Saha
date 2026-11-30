@@ -20,14 +20,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
@@ -65,7 +60,6 @@ import com.example.model.TextLayer
 import com.example.ui.EyedropperTarget
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioEmerald
-import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -109,9 +103,9 @@ fun OutlineToolPanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .padding(horizontal = 14.dp, vertical = 4.dp)
             .testTag("outline_tool_panel"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         val isSupportedOutlineTabMode = activeUiMode == LayerAccentMode.OUTLINE || activeUiMode == LayerAccentMode.BACKGROUND
         if (!isEditingDetail || !isSupportedOutlineTabMode) {
@@ -146,17 +140,13 @@ fun OutlineToolPanel(
                 }
             }
         } else {
-            val modeTitle = when (activeUiMode) {
-                LayerAccentMode.OUTLINE -> "Outline"
-                LayerAccentMode.BACKGROUND -> "Background"
-                else -> "Outline"
-            }
+            val modeTitle = if (activeUiMode == LayerAccentMode.BACKGROUND) "Background" else "Outline"
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("outline_detail_controls"),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -197,168 +187,51 @@ fun OutlineToolPanel(
 
                 when (activeUiMode) {
                     LayerAccentMode.OUTLINE -> {
-                        UnboundedValueSliderRow(
+                        SmoothHorizontalSliderRow(
                             label = "Thickness",
                             value = currentAccent.outlineWidth.coerceAtLeast(0f),
-                            defaultMaxRange = 40f,
-                            minVal = 0.5f,
-                            step = 1f,
+                            defaultMaxRange = 60f,
+                            sessionKey = "${selectedTextLayer.id}_outline",
                             sliderTag = "outline_thickness_slider",
                             onValueChange = { w ->
                                 onUpdateEffectStyleTransient { prev ->
                                     prev.copy(
                                         accent = prev.accent.copy(
                                             mode = LayerAccentMode.OUTLINE,
-                                            outlineWidth = w.coerceAtLeast(0.5f)
+                                            outlineWidth = w.coerceAtLeast(0f)
                                         )
                                     )
                                 }
                             },
                             onCommit = onEndTransaction
                         )
-
-                        OpacityPercentSliderRow(
-                            opacity = currentAccent.accentOpacity,
-                            sliderTag = "outline_opacity_slider",
-                            onOpacityChange = { op ->
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(accent = prev.accent.copy(accentOpacity = op))
-                                }
-                            },
-                            onCommit = onEndTransaction
-                        )
                     }
 
-                    LayerAccentMode.BACKGROUND -> {
-                        UnboundedValueSliderRow(
+                    LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> {
+                        SmoothHorizontalSliderRow(
                             label = "Radius",
                             value = currentAccent.bgCornerRadius.coerceAtLeast(0f),
-                            defaultMaxRange = 60f,
-                            minVal = 0f,
-                            step = 2f,
+                            defaultMaxRange = 80f,
+                            sessionKey = "${selectedTextLayer.id}_background",
                             sliderTag = "outline_bg_radius_slider",
                             onValueChange = { r ->
                                 onUpdateEffectStyleTransient { prev ->
                                     prev.copy(
                                         accent = prev.accent.copy(
                                             mode = LayerAccentMode.BACKGROUND,
-                                            bgCornerRadius = r.coerceAtLeast(0f)
-                                        )
-                                    )
-                                }
-                            },
-                            onCommit = onEndTransaction
-                        )
-
-                        UnboundedValueSliderRow(
-                            label = "Left Padding",
-                            value = currentAccent.effectiveBgPaddingLeft,
-                            defaultMaxRange = 180f,
-                            minVal = -20f,
-                            step = 4f,
-                            sliderTag = "outline_bg_pad_left_slider",
-                            onValueChange = { p ->
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(
-                                        accent = prev.accent.copy(
-                                            mode = LayerAccentMode.BACKGROUND,
+                                            bgCornerRadius = r.coerceAtLeast(0f),
                                             bgPadding = 0f,
-                                            bgPaddingLeft = p,
-                                            bgPaddingRight = prev.accent.effectiveBgPaddingRight,
-                                            bgPaddingTop = prev.accent.effectiveBgPaddingTop,
-                                            bgPaddingBottom = prev.accent.effectiveBgPaddingBottom
+                                            bgPaddingLeft = null,
+                                            bgPaddingRight = null,
+                                            bgPaddingTop = null,
+                                            bgPaddingBottom = null
                                         )
                                     )
-                                }
-                            },
-                            onCommit = onEndTransaction
-                        )
-
-                        UnboundedValueSliderRow(
-                            label = "Right Padding",
-                            value = currentAccent.effectiveBgPaddingRight,
-                            defaultMaxRange = 180f,
-                            minVal = -20f,
-                            step = 4f,
-                            sliderTag = "outline_bg_pad_right_slider",
-                            onValueChange = { p ->
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(
-                                        accent = prev.accent.copy(
-                                            mode = LayerAccentMode.BACKGROUND,
-                                            bgPadding = 0f,
-                                            bgPaddingLeft = prev.accent.effectiveBgPaddingLeft,
-                                            bgPaddingRight = p,
-                                            bgPaddingTop = prev.accent.effectiveBgPaddingTop,
-                                            bgPaddingBottom = prev.accent.effectiveBgPaddingBottom
-                                        )
-                                    )
-                                }
-                            },
-                            onCommit = onEndTransaction
-                        )
-
-                        UnboundedValueSliderRow(
-                            label = "Up Padding",
-                            value = currentAccent.effectiveBgPaddingTop,
-                            defaultMaxRange = 180f,
-                            minVal = -20f,
-                            step = 4f,
-                            sliderTag = "outline_bg_pad_top_slider",
-                            onValueChange = { p ->
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(
-                                        accent = prev.accent.copy(
-                                            mode = LayerAccentMode.BACKGROUND,
-                                            bgPadding = 0f,
-                                            bgPaddingLeft = prev.accent.effectiveBgPaddingLeft,
-                                            bgPaddingRight = prev.accent.effectiveBgPaddingRight,
-                                            bgPaddingTop = p,
-                                            bgPaddingBottom = prev.accent.effectiveBgPaddingBottom
-                                        )
-                                    )
-                                }
-                            },
-                            onCommit = onEndTransaction
-                        )
-
-                        UnboundedValueSliderRow(
-                            label = "Down Padding",
-                            value = currentAccent.effectiveBgPaddingBottom,
-                            defaultMaxRange = 180f,
-                            minVal = -20f,
-                            step = 4f,
-                            sliderTag = "outline_bg_pad_bottom_slider",
-                            onValueChange = { p ->
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(
-                                        accent = prev.accent.copy(
-                                            mode = LayerAccentMode.BACKGROUND,
-                                            bgPadding = 0f,
-                                            bgPaddingLeft = prev.accent.effectiveBgPaddingLeft,
-                                            bgPaddingRight = prev.accent.effectiveBgPaddingRight,
-                                            bgPaddingTop = prev.accent.effectiveBgPaddingTop,
-                                            bgPaddingBottom = p
-                                        )
-                                    )
-                                }
-                            },
-                            onCommit = onEndTransaction
-                        )
-
-                        OpacityPercentSliderRow(
-                            opacity = currentAccent.accentOpacity,
-                            sliderTag = "outline_bg_opacity_slider",
-                            onOpacityChange = { op ->
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(accent = prev.accent.copy(accentOpacity = op))
                                 }
                             },
                             onCommit = onEndTransaction
                         )
                     }
-
-                    else -> Unit
                 }
 
                 Text(
@@ -377,26 +250,6 @@ fun OutlineToolPanel(
                         onEndTransaction()
                     }
                 )
-
-                Button(
-                    onClick = {
-                        onUpdateEffectStyleTransient { prev ->
-                            prev.copy(accent = defaultOutlineTabAccent(activeUiMode))
-                        }
-                        onEndTransaction()
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurface
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .testTag("outline_reset_button")
-                ) {
-                    Text("Reset", fontWeight = FontWeight.SemiBold)
-                }
             }
         }
     }
@@ -420,7 +273,7 @@ private fun defaultOutlineTabAccent(mode: LayerAccentMode): LayerAccentStyle {
     return when (mode) {
         LayerAccentMode.OUTLINE -> LayerAccentStyle(
             mode = LayerAccentMode.OUTLINE,
-            outlineWidth = 4f,
+            outlineWidth = 0f,
             accentColorArgb = 0xFF000000L,
             accentOpacity = 1f
         )
@@ -440,21 +293,19 @@ private fun defaultOutlineTabAccent(mode: LayerAccentMode): LayerAccentStyle {
 }
 
 @Composable
-private fun UnboundedValueSliderRow(
+private fun SmoothHorizontalSliderRow(
     label: String,
     value: Float,
     defaultMaxRange: Float,
-    minVal: Float,
-    step: Float,
+    sessionKey: String,
     sliderTag: String,
     onValueChange: (Float) -> Unit,
     onCommit: () -> Unit
 ) {
-    val dynamicMax = maxOf(
-        defaultMaxRange,
-        (ceil((value + step * 4f) / 50f) * 50f).coerceAtLeast(defaultMaxRange)
-    )
-    val dynamicMin = minOf(minVal, value)
+    val safeVal = value.coerceAtLeast(0f)
+    val fixedMax = remember(sessionKey, defaultMaxRange) {
+        maxOf(defaultMaxRange, (ceil(safeVal / 20f) * 20f).coerceAtLeast(defaultMaxRange))
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
@@ -467,95 +318,20 @@ private fun UnboundedValueSliderRow(
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable {
-                            onValueChange((value - step).coerceAtLeast(minVal))
-                            onCommit()
-                        }
-                        .testTag("${sliderTag}_minus"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Remove,
-                        contentDescription = "Decrease $label",
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                Text(
-                    text = String.format(Locale.US, "%.0f", value),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable {
-                            onValueChange(value + step)
-                            onCommit()
-                        }
-                        .testTag("${sliderTag}_plus"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "Increase $label",
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        }
-        Slider(
-            value = value.coerceIn(dynamicMin, dynamicMax),
-            onValueChange = onValueChange,
-            onValueChangeFinished = onCommit,
-            valueRange = dynamicMin..dynamicMax,
-            modifier = Modifier.testTag(sliderTag)
-        )
-    }
-}
-
-@Composable
-private fun OpacityPercentSliderRow(
-    opacity: Float,
-    sliderTag: String,
-    onOpacityChange: (Float) -> Unit,
-    onCommit: () -> Unit
-) {
-    val pct = (opacity.coerceIn(0f, 1f) * 100f).roundToInt()
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
             Text(
-                text = "Opacity",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = "$pct%",
+                text = "${safeVal.roundToInt()}",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Slider(
-            value = opacity.coerceIn(0f, 1f),
-            onValueChange = { onOpacityChange(it.coerceIn(0f, 1f)) },
+            value = safeVal.coerceIn(0f, fixedMax),
+            onValueChange = { onValueChange(it.coerceIn(0f, fixedMax)) },
             onValueChangeFinished = onCommit,
-            valueRange = 0f..1f,
-            modifier = Modifier.testTag(sliderTag)
+            valueRange = 0f..fixedMax,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(sliderTag)
         )
     }
 }

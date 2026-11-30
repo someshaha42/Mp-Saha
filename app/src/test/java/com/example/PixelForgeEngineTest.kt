@@ -561,7 +561,31 @@ class PixelForgeEngineTest {
                 layers = listOf(redText)
             )
 
-            // Verify 4K & 2K resolution targets
+            // Verify 5K, 4K, 2K & Custom resolution targets
+            val res5k169 = MediaStorageManager.computeTargetResolution(
+                CanvasDimensions.LANDSCAPE_16_9,
+                ExportResolutionPreset.RES_5K,
+                1080,
+                1080
+            )
+            assertEquals(5120 to 2880, res5k169)
+
+            val res5k45 = MediaStorageManager.computeTargetResolution(
+                CanvasDimensions.PORTRAIT_4_5,
+                ExportResolutionPreset.RES_5K,
+                1080,
+                1080
+            )
+            assertEquals(4096 to 5120, res5k45)
+
+            val res5k11 = MediaStorageManager.computeTargetResolution(
+                CanvasDimensions.SQUARE_1_1,
+                ExportResolutionPreset.RES_5K,
+                1080,
+                1080
+            )
+            assertEquals(5120 to 5120, res5k11)
+
             val res4k = MediaStorageManager.computeTargetResolution(
                 CanvasDimensions.fromRatioInput("16:9")!!,
                 ExportResolutionPreset.RES_4K,
@@ -946,10 +970,10 @@ class PixelForgeEngineTest {
         val textId = vm.addTextLayer("Perspective Text")!!
 
         // Configure custom lock state before entering Corner Pin
-        vm.toggleStretchLock() // now false
+        vm.toggleStretchLock() // now true
         vm.toggleZoomLock()    // now true
         val priorLocks = TransformLockState(
-            stretchLocked = false,
+            stretchLocked = true,
             zoomLocked = true,
             rotationLocked = false,
             positionLocked = false
@@ -957,7 +981,8 @@ class PixelForgeEngineTest {
         assertEquals(priorLocks, vm.transformLocks.value)
 
         vm.openToolDrawer(ToolDrawerTab.CORNER_PIN)
-        assertEquals(ToolDrawerTab.CORNER_PIN, vm.activeToolDrawer.value)
+        assertTrue(vm.isCornerPinMode.value)
+        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
         assertEquals(
             TransformLockState(
                 stretchLocked = true,
@@ -977,8 +1002,9 @@ class PixelForgeEngineTest {
         assertEquals(0.2f, pinned.cornerPin.tlDx, 0.001f)
         assertEquals(0.15f, pinned.cornerPin.tlDy, 0.001f)
 
-        // Confirm closes Corner Pin drawer & restores custom locks
+        // Confirm closes Corner Pin mode & restores custom locks
         vm.confirmCornerPin()
+        assertFalse(vm.isCornerPinMode.value)
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
         assertEquals(priorLocks, vm.transformLocks.value)
 
@@ -1231,6 +1257,7 @@ class PixelForgeEngineTest {
         vm.updateSelectedLayerCornerPinTransient(createdText.id, cornerIndex = 0, deltaDxRatio = 0.12f, deltaDyRatio = 0.08f)
 
         vm.dismissAllOverlaysAndSelection()
+        assertFalse(vm.isCornerPinMode.value)
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
         assertEquals(null, vm.document.value.selectedLayerId)
         val persisted = StudioViewModel.findLayerRecursive(vm.document.value.layers, createdText.id) as TextLayer
@@ -1371,6 +1398,7 @@ class PixelForgeEngineTest {
             vm.confirmCornerPin()
 
             t = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+            assertFalse(vm.isCornerPinMode.value)
             assertFalse(vm.isCornerPinAddPointMode.value)
             assertEquals(LayerBlendMode.SCREEN, t.blendMode)
             assertEquals(6f, t.strokeWidth, 0.01f)

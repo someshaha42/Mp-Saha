@@ -39,6 +39,14 @@ data class CanvasDimensions(
             exportHeight = 1080
         )
 
+        val PORTRAIT_4_5 = CanvasDimensions(
+            isCustom = false,
+            ratioWidth = 4,
+            ratioHeight = 5,
+            exportWidth = 1080,
+            exportHeight = 1350
+        )
+
         val PORTRAIT_9_16 = CanvasDimensions(
             isCustom = false,
             ratioWidth = 9,
@@ -81,8 +89,8 @@ data class CanvasDimensions(
                 .split(Regex("[xX×*,\\s]+"))
                 .mapNotNull { it.trim().toIntOrNull() }
             if (parts.size != 2) return null
-            val w = parts[0].coerceIn(64, 4096)
-            val h = parts[1].coerceIn(64, 4096)
+            val w = parts[0].coerceIn(64, 8192)
+            val h = parts[1].coerceIn(64, 8192)
             if (parts[0] <= 0 || parts[1] <= 0) return null
 
             val divisor = gcd(w, h)
@@ -786,6 +794,7 @@ enum class ExportImageFormat(val label: String, val ext: String, val mimeType: S
 }
 
 enum class ExportResolutionPreset(val label: String) {
+    RES_5K("5K"),
     RES_4K("Default"),
     RES_2K("2K"),
     CUSTOM("Custom")

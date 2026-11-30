@@ -499,16 +499,23 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("my_projects_side_drawer").assertDoesNotExist()
 
-        // Open 1. Canvas from 3-dot menu -> 1:1, 16:9, 9:16, Custom visible -> select 16:9
+        // Open 1. Canvas from 3-dot menu -> 1:1, 4:5, 16:9, 9:16, Custom visible -> select 4:5 & 16:9 & Custom
         composeRule.onNodeWithTag("three_dot_menu_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("1. Canvas").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("canvas_preset_1_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("canvas_preset_4_5").assertIsDisplayed()
         composeRule.onNodeWithTag("canvas_preset_16_9").assertIsDisplayed()
         composeRule.onNodeWithTag("canvas_preset_9_16").assertIsDisplayed()
         composeRule.onNodeWithTag("canvas_preset_custom").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("canvas_preset_4_5").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1080, vm.document.value.canvas.exportWidth)
+        assertEquals(1350, vm.document.value.canvas.exportHeight)
+        assertEquals("4:5", vm.document.value.canvas.label)
 
         composeRule.onNodeWithTag("canvas_preset_16_9").performClick()
         composeRule.waitForIdle()
@@ -516,7 +523,18 @@ class ComposeRegressionTest {
         assertEquals(1080, vm.document.value.canvas.exportHeight)
         assertEquals("16:9", vm.document.value.canvas.label)
 
-        // Dismiss sheet & confirm unwrapped 2-row top controls & floating corner buttons remain visible
+        // Custom mode exposes ONLY Width and Height inputs (no Ratio or combined Pixels field)
+        composeRule.onNodeWithTag("canvas_preset_custom").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("custom_width_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("custom_height_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("custom_ratio_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("custom_pixel_input").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("canvas_preset_16_9").performClick()
+        composeRule.waitForIdle()
+
+        // Confirm unwrapped 2-row top controls & floating corner buttons remain visible
         composeRule.onNodeWithText("16:9 • 1920x1080").assertIsDisplayed()
         composeRule.onNodeWithTag("top_tool_corner_pin").assertExists()
         composeRule.onNodeWithTag("top_tool_crop").assertExists()
@@ -1037,16 +1055,10 @@ class ComposeRegressionTest {
         )
         // TopBar and BottomDock controls remain mounted in-place (alpha=0f) and still clickable in Creator View
         composeRule.onNodeWithTag("undo_button").assertExists()
-        composeRule.onNodeWithTag("bottom_tool_rotate").performClick()
+        composeRule.onNodeWithTag("bottom_tool_color").performClick()
         composeRule.waitForIdle()
-        assertEquals(ToolDrawerTab.ROTATE, vm.activeToolDrawer.value)
+        assertEquals(ToolDrawerTab.COLOR, vm.activeToolDrawer.value)
         assertTrue(vm.isCreatorViewActive.value)
-
-        // Switching to Corner Pin in Creator View keeps handles interactive and exits Creator View on close
-        composeRule.onNodeWithTag("top_tool_corner_pin").performClick()
-        composeRule.waitForIdle()
-        assertEquals(ToolDrawerTab.CORNER_PIN, vm.activeToolDrawer.value)
-        composeRule.onNodeWithTag("corner_pin_handle_0").assertExists()
 
         // Dragging down universal close handle closes the tab and returns Creator View to normal while keeping setting enabled
         composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performTouchInput { swipeDown() }
@@ -1054,13 +1066,26 @@ class ComposeRegressionTest {
         assertFalse(vm.isCreatorViewActive.value)
         composeRule.onNodeWithTag("undo_button").assertIsDisplayed()
 
-        // Opening Save dialog shows Quality: Default & Custom (without 2K)
+        // Switching to Corner Pin activates direct 4-corner handles without opening a drawer
+        composeRule.onNodeWithTag("top_tool_corner_pin").performClick()
+        composeRule.waitForIdle()
+        assertTrue(vm.isCornerPinMode.value)
+        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
+        composeRule.onNodeWithTag("tool_drawer_container").assertDoesNotExist()
+        composeRule.onNodeWithTag("corner_pin_handle_0").assertExists()
+        composeRule.onNodeWithTag("corner_pin_handle_3").assertExists()
+        composeRule.onNodeWithTag("top_tool_corner_pin").performClick()
+        composeRule.waitForIdle()
+        assertFalse(vm.isCornerPinMode.value)
+
+        // Opening Save dialog shows Quality: 5K Ultra HD ONLY (without 4K, 2K, or Custom)
         composeRule.onNodeWithTag("save_project_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Quality").assertIsDisplayed()
-        composeRule.onNodeWithTag("export_res_res_4k").assertIsDisplayed()
-        composeRule.onNodeWithTag("export_res_custom").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_res_res_5k").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("export_res_res_4k").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("export_res_res_2k").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("export_res_custom").fetchSemanticsNodes().size)
     }
 
     @Test
@@ -1381,6 +1406,94 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performTouchInput { swipeDown() }
         composeRule.waitForIdle()
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun outlineBackgroundSlidersStartAtZeroDirectCornerPinAnd5KSaveOnlyWork() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        val textId = vm.addTextLayer("SIMPLIFY")!!
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Outline detail: starts at Thickness = 0 with ONLY Thickness slider & Color options
+        composeRule.onNodeWithTag("bottom_tool_outline").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_mode_card_outline").performClick()
+        composeRule.waitForIdle()
+
+        val outlineLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertEquals(0f, outlineLayer.accent.outlineWidth, 0.001f)
+        composeRule.onNodeWithTag("outline_thickness_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_color_eyedropper").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_color_palette").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_color_swatch_0").performScrollTo().assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Opacity").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("Reset").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("-").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("+").fetchSemanticsNodes().size)
+
+        // Back to Outline mode list, then open Background detail
+        composeRule.onNodeWithTag("outline_detail_back_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_mode_card_background").performClick()
+        composeRule.waitForIdle()
+
+        val bgLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertEquals(0f, bgLayer.accent.bgCornerRadius, 0.001f)
+        assertEquals(0f, bgLayer.accent.bgPadding, 0.001f)
+        composeRule.onNodeWithTag("outline_bg_radius_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_color_palette").performScrollTo().assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Left Padding").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("Right Padding").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("Opacity").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("Reset").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performTouchInput { swipeDown() }
+        composeRule.waitForIdle()
+
+        // 2. Corner Pin: opens 4 direct corner handles with NO option menu or drawer
+        composeRule.onNodeWithTag("top_tool_corner_pin").performClick()
+        composeRule.waitForIdle()
+        assertTrue(vm.isCornerPinMode.value)
+        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
+        composeRule.onNodeWithTag("tool_drawer_container").assertDoesNotExist()
+        composeRule.onNodeWithTag("corner_pin_panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("corner_pin_add_point_surface").assertDoesNotExist()
+        composeRule.onNodeWithTag("corner_pin_handle_0").assertExists()
+        composeRule.onNodeWithTag("corner_pin_handle_1").assertExists()
+        composeRule.onNodeWithTag("corner_pin_handle_2").assertExists()
+        composeRule.onNodeWithTag("corner_pin_handle_3").assertExists()
+
+        // Tapping empty canvas exits Corner Pin while keeping the layer selected
+        composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
+            click(Offset(8f, 8f))
+        }
+        composeRule.waitForIdle()
+        assertFalse(vm.isCornerPinMode.value)
+        assertEquals(textId, vm.document.value.selectedLayerId)
+
+        // 3. Save dialog: ONLY 5K quality + format options
+        composeRule.onNodeWithTag("save_project_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("export_format_png").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_format_jpg").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_res_res_5k").assertIsDisplayed()
+        composeRule.onNodeWithText("5K Ultra HD").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("export_res_res_4k").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("export_res_custom").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("export_custom_width_input").fetchSemanticsNodes().size)
     }
 }
 

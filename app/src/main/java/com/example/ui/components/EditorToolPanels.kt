@@ -2491,21 +2491,13 @@ fun SaveExportDialog(
     onExport: (format: ExportImageFormat, preset: ExportResolutionPreset, customW: Int, customH: Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val normalizedInitialPreset = if (initialPreset == ExportResolutionPreset.RES_2K) {
-        ExportResolutionPreset.RES_4K
-    } else initialPreset
     var selectedFormat by remember(initialFormat) { mutableStateOf(initialFormat) }
-    var selectedPreset by remember(normalizedInitialPreset) { mutableStateOf(normalizedInitialPreset) }
-    var customWText by remember(initialCustomWidth) { mutableStateOf(initialCustomWidth.toString()) }
-    var customHText by remember(initialCustomHeight) { mutableStateOf(initialCustomHeight.toString()) }
-
-    val parsedCustomW = (customWText.toIntOrNull() ?: initialCustomWidth).coerceIn(64, 8192)
-    val parsedCustomH = (customHText.toIntOrNull() ?: initialCustomHeight).coerceIn(64, 8192)
+    val selectedPreset = ExportResolutionPreset.RES_5K
     val (targetW, targetH) = MediaStorageManager.computeTargetResolution(
         canvas = canvas,
         preset = selectedPreset,
-        customWidth = parsedCustomW,
-        customHeight = parsedCustomH
+        customWidth = initialCustomWidth,
+        customHeight = initialCustomHeight
     )
 
     AlertDialog(
@@ -2545,7 +2537,7 @@ fun SaveExportDialog(
                     }
                 }
 
-                // Quality Presets: Default (4K) | Custom
+                // Quality: 5K Resolution Only (with enhanced 5K crisp rendering)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = "Quality",
@@ -2553,41 +2545,16 @@ fun SaveExportDialog(
                         fontWeight = FontWeight.SemiBold
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(ExportResolutionPreset.RES_4K, ExportResolutionPreset.CUSTOM).forEach { preset ->
-                            FilterChip(
-                                selected = selectedPreset == preset,
-                                onClick = { selectedPreset = preset },
-                                label = { Text(preset.label) },
-                                modifier = Modifier.testTag("export_res_${preset.name.lowercase()}")
-                            )
-                        }
-                    }
-                }
-
-                if (selectedPreset == ExportResolutionPreset.CUSTOM) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = customWText,
-                            onValueChange = { s -> customWText = s.filter { it.isDigit() }.take(4) },
-                            label = { Text("Width px") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("export_custom_width_input")
-                        )
-                        OutlinedTextField(
-                            value = customHText,
-                            onValueChange = { s -> customHText = s.filter { it.isDigit() }.take(4) },
-                            label = { Text("Height px") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("export_custom_height_input")
+                        FilterChip(
+                            selected = true,
+                            onClick = {},
+                            label = {
+                                Text(
+                                    text = "5K Ultra HD",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            modifier = Modifier.testTag("export_res_res_5k")
                         )
                     }
                 }
@@ -2598,7 +2565,7 @@ fun SaveExportDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Output: ${targetW} × ${targetH} px (${canvas.label}) • ${selectedFormat.label}",
+                        text = "Output: ${targetW} × ${targetH} px (${canvas.label}) • 5K • ${selectedFormat.label}",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
@@ -2613,7 +2580,7 @@ fun SaveExportDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                            Text("Saving ${selectedFormat.label}...")
+                            Text("Saving 5K ${selectedFormat.label}...")
                         }
                     }
                     is ExportFeedbackState.Success -> {
@@ -2632,7 +2599,7 @@ fun SaveExportDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onExport(selectedFormat, selectedPreset, parsedCustomW, parsedCustomH) },
+                onClick = { onExport(selectedFormat, selectedPreset, targetW, targetH) },
                 enabled = exportFeedback !is ExportFeedbackState.Exporting,
                 colors = ButtonDefaults.buttonColors(containerColor = StudioAzure),
                 modifier = Modifier.testTag("export_confirm_save_button")

@@ -13,10 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Crop169
+import androidx.compose.material.icons.rounded.Crop54
 import androidx.compose.material.icons.rounded.CropPortrait
 import androidx.compose.material.icons.rounded.CropSquare
 import androidx.compose.material.icons.rounded.Tune
@@ -40,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.model.CanvasDimensions
 import com.example.ui.theme.StudioAzure
@@ -55,13 +58,14 @@ fun CanvasSettingsPanel(
     onApplyCustom: (ratioInput: String, pixelInput: String, preferPixels: Boolean) -> Boolean
 ) {
     var showCustomInputs by remember(canvas.isCustom) { mutableStateOf(canvas.isCustom) }
-    var ratioText by remember(canvas) { mutableStateOf(canvas.label) }
-    var pixelText by remember(canvas) { mutableStateOf(canvas.pixelLabel) }
-    var lastEditedPixels by remember { mutableStateOf(false) }
+    var widthText by remember(canvas) { mutableStateOf(canvas.exportWidth.toString()) }
+    var heightText by remember(canvas) { mutableStateOf(canvas.exportHeight.toString()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val squareSelected = !showCustomInputs && !canvas.isCustom &&
         canvas.ratioWidth == 1 && canvas.ratioHeight == 1
+    val portrait45Selected = !showCustomInputs && !canvas.isCustom &&
+        canvas.ratioWidth == 4 && canvas.ratioHeight == 5
     val wideSelected = !showCustomInputs && !canvas.isCustom &&
         canvas.ratioWidth == 16 && canvas.ratioHeight == 9
     val tallSelected = !showCustomInputs && !canvas.isCustom &&
@@ -77,7 +81,7 @@ fun CanvasSettingsPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -103,7 +107,7 @@ fun CanvasSettingsPanel(
                 }
             }
 
-            // Presets: 1:1 | 16:9 | 9:16 | Custom
+            // Presets Row 1: 1:1 | 4:5 | 16:9
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -122,6 +126,18 @@ fun CanvasSettingsPanel(
                 )
                 CanvasPresetCard(
                     modifier = Modifier.weight(1f),
+                    icon = Icons.Rounded.Crop54,
+                    label = "4:5",
+                    selected = portrait45Selected,
+                    tag = "canvas_preset_4_5",
+                    onClick = {
+                        showCustomInputs = false
+                        errorMsg = null
+                        onSelectPreset(CanvasDimensions.PORTRAIT_4_5)
+                    }
+                )
+                CanvasPresetCard(
+                    modifier = Modifier.weight(1f),
                     icon = Icons.Rounded.Crop169,
                     label = "16:9",
                     selected = wideSelected,
@@ -132,6 +148,13 @@ fun CanvasSettingsPanel(
                         onSelectPreset(CanvasDimensions.LANDSCAPE_16_9)
                     }
                 )
+            }
+
+            // Presets Row 2: 9:16 | Custom
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 CanvasPresetCard(
                     modifier = Modifier.weight(1f),
                     icon = Icons.Rounded.CropPortrait,
@@ -164,39 +187,33 @@ fun CanvasSettingsPanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedTextField(
-                        value = ratioText,
+                        value = widthText,
                         onValueChange = { input ->
-                            ratioText = input
-                            lastEditedPixels = false
+                            widthText = input.filter { it.isDigit() }.take(4)
                             errorMsg = null
-                            CanvasDimensions.fromRatioInput(input)?.let { computed ->
-                                pixelText = computed.pixelLabel
-                            }
                         },
-                        label = { Text("Ratio") },
-                        placeholder = { Text("9:16") },
+                        label = { Text("Width") },
+                        placeholder = { Text("1080") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("custom_ratio_input")
+                            .testTag("custom_width_input")
                     )
 
                     OutlinedTextField(
-                        value = pixelText,
+                        value = heightText,
                         onValueChange = { input ->
-                            pixelText = input
-                            lastEditedPixels = true
+                            heightText = input.filter { it.isDigit() }.take(4)
                             errorMsg = null
-                            CanvasDimensions.fromPixelInput(input)?.let { computed ->
-                                ratioText = computed.label
-                            }
                         },
-                        label = { Text("Pixels") },
-                        placeholder = { Text("1080x1920") },
+                        label = { Text("Height") },
+                        placeholder = { Text("1920") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("custom_pixel_input")
+                            .testTag("custom_height_input")
                     )
                 }
 
@@ -210,9 +227,15 @@ fun CanvasSettingsPanel(
 
                 Button(
                     onClick = {
-                        val ok = onApplyCustom(ratioText, pixelText, lastEditedPixels)
+                        val w = widthText.trim().toIntOrNull()
+                        val h = heightText.trim().toIntOrNull()
+                        val ok = if (w != null && h != null && w in 64..8192 && h in 64..8192) {
+                            onApplyCustom("", "${w}x${h}", true)
+                        } else {
+                            false
+                        }
                         if (!ok) {
-                            errorMsg = "Use e.g. 9:16 or 1080x1920"
+                            errorMsg = "Enter valid Width & Height (64–8192)"
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StudioAzure),

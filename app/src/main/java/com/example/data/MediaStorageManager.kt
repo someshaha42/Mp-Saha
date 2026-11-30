@@ -260,11 +260,13 @@ class MediaStorageManager(private val context: Context) {
                         )
                     }
                 } else {
+                    val isUltraHd = maxOf(targetWidth, targetHeight) >= 4000
                     val boxPx = min(targetWidth, targetHeight) * 0.64f
                     val origPadRatio = 2.2f
-                    val maxPrep = 1440f
+                    val maxPrep = if (isUltraHd) 2400f else 1440f
+                    val maxPrepInt = if (isUltraHd) 2400 else 1600
                     val prepScale = min(1f, maxPrep / (boxPx * origPadRatio).coerceAtLeast(1f))
-                    val prepSize = (boxPx * origPadRatio * prepScale).roundToInt().coerceIn(48, 1600)
+                    val prepSize = (boxPx * origPadRatio * prepScale).roundToInt().coerceIn(48, maxPrepInt)
                     val groupBmp = Bitmap.createBitmap(prepSize, prepSize, Bitmap.Config.ARGB_8888)
                     val gc = Canvas(groupBmp)
                     gc.translate(prepSize / 2f, prepSize / 2f)
@@ -290,7 +292,7 @@ class MediaStorageManager(private val context: Context) {
                         fillMediaBmp = fillMediaBmp,
                         effectStyle = layer.effectStyle,
                         applyOuterStrokeAndShadow = true,
-                        effectScale = (targetWidth / 360f).coerceIn(0.8f, 4f)
+                        effectScale = (targetWidth / 360f).coerceIn(0.8f, if (isUltraHd) 6f else 4f)
                     )
                     if (eff.bitmap !== groupBmp) groupBmp.recycle()
                     val effPadRatioX = origPadRatio * (eff.bitmap.width.toFloat() / prepSize.toFloat())
@@ -329,25 +331,44 @@ class MediaStorageManager(private val context: Context) {
                 val rawBmp = decodedBmp ?: fallbackBmp
                 val shouldRecycleRaw = decodedBmp != null
                 if (rawBmp != null) {
-                    val bmp = if (layer.adjustments.sharpness > 0.01f) {
-                        applySharpenBitmap(rawBmp, layer.adjustments.sharpness)
-                    } else {
-                        rawBmp
-                    }
-                    val cropNorm = layer.crop.normalized()
-                    val srcRect = android.graphics.Rect(
-                        (cropNorm.left * bmp.width).roundToInt().coerceIn(0, (bmp.width - 1).coerceAtLeast(0)),
-                        (cropNorm.top * bmp.height).roundToInt().coerceIn(0, (bmp.height - 1).coerceAtLeast(0)),
-                        (cropNorm.right * bmp.width).roundToInt().coerceIn(1, bmp.width.coerceAtLeast(1)),
-                        (cropNorm.bottom * bmp.height).roundToInt().coerceIn(1, bmp.height.coerceAtLeast(1))
-                    )
-                    val croppedW = srcRect.width().coerceAtLeast(1)
-                    val croppedH = srcRect.height().coerceAtLeast(1)
+                    val isUltraHd = maxOf(targetWidth, targetHeight) >= 4000
+                    val cropNormInit = layer.crop.normalized()
+                    val rawCropW = ((cropNormInit.right - cropNormInit.left) * rawBmp.width).roundToInt().coerceAtLeast(1)
+                    val rawCropH = ((cropNormInit.bottom - cropNormInit.top) * rawBmp.height).roundToInt().coerceAtLeast(1)
                     val baseUnitPx = min(targetWidth, targetHeight).toFloat()
-                    val imgRatio = croppedW.toFloat() / croppedH.toFloat()
+                    val imgRatio = rawCropW.toFloat() / rawCropH.toFloat()
                     val drawW = if (imgRatio >= 1f) baseUnitPx * 0.85f else baseUnitPx * 0.85f * imgRatio
                     val drawH = if (imgRatio >= 1f) baseUnitPx * 0.85f / imgRatio else baseUnitPx * 0.85f
-                    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+
+                    val enhancedPair = if (isUltraHd) {
+                        enhanceUpscaledBitmapFor5K(
+                            source = rawBmp,
+                            cropNorm = cropNormInit,
+                            targetDrawW = drawW * cumulativeScale * layer.stretchX,
+                            targetDrawH = drawH * cumulativeScale * layer.stretchY,
+                            userSharpness = layer.adjustments.sharpness
+                        )
+                    } else null
+
+                    val bmp: Bitmap
+                    val srcRect: android.graphics.Rect
+                    if (enhancedPair != null) {
+                        bmp = enhancedPair
+                        srcRect = android.graphics.Rect(0, 0, bmp.width, bmp.height)
+                    } else {
+                        bmp = if (layer.adjustments.sharpness > 0.01f) {
+                            applySharpenBitmap(rawBmp, layer.adjustments.sharpness)
+                        } else {
+                            rawBmp
+                        }
+                        srcRect = android.graphics.Rect(
+                            (cropNormInit.left * bmp.width).roundToInt().coerceIn(0, (bmp.width - 1).coerceAtLeast(0)),
+                            (cropNormInit.top * bmp.height).roundToInt().coerceIn(0, (bmp.height - 1).coerceAtLeast(0)),
+                            (cropNormInit.right * bmp.width).roundToInt().coerceIn(1, bmp.width.coerceAtLeast(1)),
+                            (cropNormInit.bottom * bmp.height).roundToInt().coerceIn(1, bmp.height.coerceAtLeast(1))
+                        )
+                    }
+                    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
                         if (!layer.adjustments.isIdentity()) {
                             colorFilter = ColorMatrixColorFilter(buildColorMatrix(layer.adjustments))
                         }
@@ -397,10 +418,11 @@ class MediaStorageManager(private val context: Context) {
                             }
                         }
                     } else {
-                        val maxPrep = 1440f
+                        val maxPrep = if (isUltraHd) 2560f else 1440f
+                        val maxPrepInt = if (isUltraHd) 2560 else 1600
                         val prepScale = min(1f, maxPrep / maxOf(drawW, drawH).coerceAtLeast(1f))
-                        val prepW = (drawW * prepScale).roundToInt().coerceIn(24, 1600)
-                        val prepH = (drawH * prepScale).roundToInt().coerceIn(24, 1600)
+                        val prepW = (drawW * prepScale).roundToInt().coerceIn(24, maxPrepInt)
+                        val prepH = (drawH * prepScale).roundToInt().coerceIn(24, maxPrepInt)
                         val prepared = Bitmap.createBitmap(prepW, prepH, Bitmap.Config.ARGB_8888)
                         val pc = Canvas(prepared)
                         val prepDst = android.graphics.RectF(0f, 0f, prepW.toFloat(), prepH.toFloat())
@@ -434,7 +456,7 @@ class MediaStorageManager(private val context: Context) {
                             fillMediaBmp = fillMediaBmp,
                             effectStyle = layer.effectStyle,
                             applyOuterStrokeAndShadow = true,
-                            effectScale = (targetWidth / 360f).coerceIn(0.8f, 4f)
+                            effectScale = (targetWidth / 360f).coerceIn(0.8f, if (isUltraHd) 6f else 4f)
                         )
                         if (eff.bitmap !== prepared) prepared.recycle()
                         val padRatioX = (eff.bitmap.width.toFloat() / prepW.toFloat()).coerceAtLeast(1f)
@@ -501,7 +523,9 @@ class MediaStorageManager(private val context: Context) {
                             (lc.bottom - 0.5f) * bh
                         )
                     }
-                    val renderScale = cumulativeScale.coerceIn(1f, (2048f / effPx.coerceAtLeast(1f)).coerceAtLeast(1f))
+                    val isUltraHd = maxOf(targetWidth, targetHeight) >= 4000
+                    val maxTextRenderPx = if (isUltraHd) 3200f else 2048f
+                    val renderScale = cumulativeScale.coerceIn(1f, (maxTextRenderPx / effPx.coerceAtLeast(1f)).coerceAtLeast(1f))
                     if (renderScale > 1.01f) {
                         canvas.scale(1f / renderScale, 1f / renderScale)
                     }
@@ -515,13 +539,17 @@ class MediaStorageManager(private val context: Context) {
                         exactWrapWidthPx = exactWrapWpx?.times(renderScale)
                     )
                 } else {
+                    val isUltraHd = maxOf(targetWidth, targetHeight) >= 4000
                     val boxW = measured.widthPx.coerceAtLeast(48f)
                     val boxH = measured.heightPx.coerceAtLeast(48f)
-                    val texScale = cumulativeScale.coerceIn(1f, 6f)
-                        .coerceAtMost(1440f / maxOf(boxW, boxH).coerceAtLeast(1f))
+                    val maxTexDim = if (isUltraHd) 2400f else 1440f
+                    val maxTexCap = if (isUltraHd) 2400 else 1600
+                    val maxFullTexCap = if (isUltraHd) 2800 else 2000
+                    val texScale = cumulativeScale.coerceIn(1f, if (isUltraHd) 8f else 6f)
+                        .coerceAtMost(maxTexDim / maxOf(boxW, boxH).coerceAtLeast(1f))
                         .coerceAtLeast(1f)
-                    val texW = (boxW * texScale).roundToInt().coerceIn(24, 1600)
-                    val texH = (boxH * texScale).roundToInt().coerceIn(24, 1600)
+                    val texW = (boxW * texScale).roundToInt().coerceIn(24, maxTexCap)
+                    val texH = (boxH * texScale).roundToInt().coerceIn(24, maxTexCap)
                     val glowBleed = if (layer.glowEnabled) {
                         (((layer.glowSpread * 0.25f) + (layer.glowSize * 0.75f) + 6f) * (effPx / 36f) * texScale * 1.4f)
                             .roundToInt().coerceIn(0, 260)
@@ -531,15 +559,16 @@ class MediaStorageManager(private val context: Context) {
                             com.example.model.LayerAccentMode.OUTLINE,
                             com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.5f + 6f
                             com.example.model.LayerAccentMode.BACKGROUND,
-                            com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding * 1.5f + 8f
+                            com.example.model.LayerAccentMode.REVERSE_BACKGROUND ->
+                                (layer.accent.bgPadding + layer.accent.bgCornerRadius * 0.16f) * 1.5f + 8f
                             com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowDistance + layer.accent.shadowBlur * 1.5f + 8f
                             com.example.model.LayerAccentMode.NONE -> 0f
                         }
                         (rawBleed * (effPx / 36f) * texScale).roundToInt().coerceIn(0, 240)
                     } else 0
                     val totalBleed = maxOf(glowBleed, accentBleed)
-                    val fullTexW = (texW + totalBleed * 2).coerceAtMost(2000)
-                    val fullTexH = (texH + totalBleed * 2).coerceAtMost(2000)
+                    val fullTexW = (texW + totalBleed * 2).coerceAtMost(maxFullTexCap)
+                    val fullTexH = (texH + totalBleed * 2).coerceAtMost(maxFullTexCap)
                     val textBmp = Bitmap.createBitmap(fullTexW, fullTexH, Bitmap.Config.ARGB_8888)
                     val tc = Canvas(textBmp)
                     tc.translate(fullTexW / 2f, fullTexH / 2f)
@@ -558,7 +587,7 @@ class MediaStorageManager(private val context: Context) {
                         fillMediaBmp = fillMediaBmp,
                         effectStyle = layer.effectStyle,
                         applyOuterStrokeAndShadow = false,
-                        effectScale = resolutionFactor.coerceIn(0.8f, 4f)
+                        effectScale = resolutionFactor.coerceIn(0.8f, if (isUltraHd) 6f else 4f)
                     )
                     if (eff.bitmap !== textBmp) textBmp.recycle()
                     val padRatioX = (eff.bitmap.width.toFloat() / texW.toFloat()).coerceAtLeast(1f)
@@ -663,7 +692,8 @@ class MediaStorageManager(private val context: Context) {
                 } else {
                     Bitmap.CompressFormat.PNG
                 }
-                finalBitmap.compress(compressFmt, 96, stream)
+                val quality = if (format == ExportImageFormat.JPG) 98 else 100
+                finalBitmap.compress(compressFmt, quality, stream)
             }
             finalBitmap.recycle()
 
@@ -732,6 +762,47 @@ class MediaStorageManager(private val context: Context) {
         return com.example.compat.NativePixelEngine.sharpenBitmap(src, amount)
     }
 
+    /**
+     * Enhances upscaled image layers for 5K export by cleanly resampling the cropped region
+     * up to the 5K display footprint (capped for safe memory usage) and applying crisp detail clarity.
+     */
+    private fun enhanceUpscaledBitmapFor5K(
+        source: Bitmap,
+        cropNorm: com.example.model.ImageCropRect,
+        targetDrawW: Float,
+        targetDrawH: Float,
+        userSharpness: Float
+    ): Bitmap? {
+        val sx = (cropNorm.left * source.width).roundToInt().coerceIn(0, (source.width - 1).coerceAtLeast(0))
+        val sy = (cropNorm.top * source.height).roundToInt().coerceIn(0, (source.height - 1).coerceAtLeast(0))
+        val ex = (cropNorm.right * source.width).roundToInt().coerceIn(sx + 1, source.width.coerceAtLeast(1))
+        val ey = (cropNorm.bottom * source.height).roundToInt().coerceIn(sy + 1, source.height.coerceAtLeast(1))
+        val cw = (ex - sx).coerceAtLeast(1)
+        val ch = (ey - sy).coerceAtLeast(1)
+        val desiredMax = maxOf(targetDrawW, targetDrawH).roundToInt().coerceIn(1, 2560)
+        val srcMax = maxOf(cw, ch)
+        if (desiredMax <= srcMax * 1.12f) return null
+
+        val scale = desiredMax.toFloat() / srcMax.toFloat()
+        val dstW = (cw * scale).roundToInt().coerceIn(1, 2560)
+        val dstH = (ch * scale).roundToInt().coerceIn(1, 2560)
+        val upscaled = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
+        val uc = Canvas(upscaled)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+        uc.drawBitmap(
+            source,
+            android.graphics.Rect(sx, sy, ex, ey),
+            android.graphics.RectF(0f, 0f, dstW.toFloat(), dstH.toFloat()),
+            paint
+        )
+        val clarityAmount = (0.24f + userSharpness.coerceIn(0f, 1f) * 1.15f).coerceIn(0.24f, 1.5f)
+        val sharpened = com.example.compat.NativePixelEngine.sharpenBitmap(upscaled, clarityAmount)
+        if (sharpened !== upscaled) {
+            upscaled.recycle()
+        }
+        return sharpened
+    }
+
     companion object {
         fun buildColorMatrix(adj: ImageAdjustments): ColorMatrix {
             val result = ColorMatrix()
@@ -798,6 +869,7 @@ class MediaStorageManager(private val context: Context) {
             customHeight: Int
         ): Pair<Int, Int> {
             return when (preset) {
+                ExportResolutionPreset.RES_5K -> scaleToLongEdge(canvas.ratioFloat, 5120)
                 ExportResolutionPreset.RES_4K -> scaleToLongEdge(canvas.ratioFloat, 3840)
                 ExportResolutionPreset.RES_2K -> scaleToLongEdge(canvas.ratioFloat, 2048)
                 ExportResolutionPreset.CUSTOM -> {

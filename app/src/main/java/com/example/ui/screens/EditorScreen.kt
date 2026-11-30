@@ -148,7 +148,6 @@ import com.example.ui.ToolDrawerTab
 import com.example.ui.components.AdjustToolPanel
 import com.example.ui.components.CanvasSettingsPanel
 import com.example.ui.components.ColorToolPanel
-import com.example.ui.components.CornerPinToolPanel
 import com.example.ui.components.CropToolPanel
 import com.example.ui.components.DrawerDragCloseHandle
 import com.example.ui.components.EditorCanvasViewport
@@ -225,7 +224,7 @@ fun EditorScreen(
     val transformLocks by viewModel.transformLocks.collectAsStateWithLifecycle()
     val snapGuides by viewModel.snapGuides.collectAsStateWithLifecycle()
     val pendingCropQueue by viewModel.pendingCropQueue.collectAsStateWithLifecycle()
-    val isCornerPinAddPointMode by viewModel.isCornerPinAddPointMode.collectAsStateWithLifecycle()
+    val isCornerPinMode by viewModel.isCornerPinMode.collectAsStateWithLifecycle()
     val isEditingFillMedia by viewModel.isEditingFillMedia.collectAsStateWithLifecycle()
     val isCreatorViewActive by viewModel.isCreatorViewActive.collectAsStateWithLifecycle()
 
@@ -274,6 +273,9 @@ fun EditorScreen(
             }
             showLayersDrawer -> {
                 viewModel.setShowLayersDrawer(false)
+            }
+            isCornerPinMode -> {
+                viewModel.confirmCornerPin()
             }
             activeToolDrawer != ToolDrawerTab.NONE -> {
                 viewModel.closeToolDrawer()
@@ -439,10 +441,10 @@ fun EditorScreen(
                             icon = Icons.Rounded.Transform,
                             label = "Corner Pin",
                             enabled = hasSelection,
-                            highlighted = activeToolDrawer == ToolDrawerTab.CORNER_PIN,
+                            highlighted = isCornerPinMode,
                             highlightColor = StudioAmber,
                             tag = "top_tool_corner_pin",
-                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.CORNER_PIN) }
+                            onClick = { viewModel.toggleCornerPinMode() }
                         ),
                         TopBarControlSpec.Action(
                             id = "top_crop",
@@ -570,7 +572,7 @@ fun EditorScreen(
             val dockedPanelHeight = when {
                 activeToolDrawer == ToolDrawerTab.POSITION -> (availH * 0.27f).coerceIn(168.dp, 200.dp)
                 activeToolDrawer == ToolDrawerTab.FORMAT -> (availH * 0.34f).coerceIn(210.dp, 250.dp)
-                activeToolDrawer == ToolDrawerTab.OUTLINE -> (availH * 0.34f).coerceIn(196.dp, 260.dp)
+                activeToolDrawer == ToolDrawerTab.OUTLINE -> (availH * 0.36f).coerceIn(218.dp, 260.dp)
                 isSpaciousLandscapeCanvas -> (availH * 0.34f).coerceIn(148.dp, 210.dp)
                 else -> (availH * 0.25f).coerceIn(156.dp, 192.dp)
             }.coerceAtMost(maxSafeDrawerHeight)
@@ -603,8 +605,8 @@ fun EditorScreen(
                         fontRenderEngine = viewModel.fontRenderEngine,
                         isZoomMode = isZoomMode,
                         isCropMode = activeToolDrawer == ToolDrawerTab.CROP,
-                        isCornerPinMode = activeToolDrawer == ToolDrawerTab.CORNER_PIN,
-                        isCornerPinAddPointMode = isCornerPinAddPointMode,
+                        isCornerPinMode = isCornerPinMode,
+                        isCornerPinAddPointMode = false,
                         isEditingFillMedia = isEditingFillMedia,
                         isCreatorViewActive = isCreatorViewActive,
                         creatorViewMaskColorArgb = settings.creatorViewColorArgb,
@@ -795,6 +797,7 @@ fun EditorScreen(
                     if (activeToolDrawer != ToolDrawerTab.NONE &&
                         activeToolDrawer != ToolDrawerTab.TEXT &&
                         activeToolDrawer != ToolDrawerTab.FONT &&
+                        activeToolDrawer != ToolDrawerTab.CORNER_PIN &&
                         activeToolDrawer != ToolDrawerTab.THREE_D &&
                         activeToolDrawer != ToolDrawerTab.LINE_SPACING
                     ) {
@@ -945,19 +948,7 @@ fun EditorScreen(
                                                 onEndTransaction = { viewModel.endTransformTransaction() }
                                             )
                                         }
-                                        ToolDrawerTab.CORNER_PIN -> {
-                                            CornerPinToolPanel(
-                                                canUndo = canUndo,
-                                                isAddPointMode = isCornerPinAddPointMode,
-                                                puppetPinCount = selectedLayer?.cornerPin?.puppetPins?.size ?: 0,
-                                                onToggleAddPointMode = { viewModel.toggleCornerPinAddPointMode() },
-                                                onClearPuppetPins = {
-                                                    selectedLayer?.let { viewModel.clearPuppetPins(it.id) }
-                                                },
-                                                onUndo = { viewModel.undo() },
-                                                onConfirm = { viewModel.confirmCornerPin() }
-                                            )
-                                        }
+                                        ToolDrawerTab.CORNER_PIN -> Unit
                                         ToolDrawerTab.FILTER -> {
                                             FilterToolPanel(
                                                 selectedLayer = selectedLayer,

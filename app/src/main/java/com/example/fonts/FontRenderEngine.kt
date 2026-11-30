@@ -446,14 +446,15 @@ class FontRenderEngine(private val context: Context) {
         val strokeAllow = if (layer.strokeWidth > 0f) (layer.strokeWidth * scaleRatio).coerceAtMost(24f) else 0f
         val accent = layer.accent
         val accentH = when (accent.mode) {
-            LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> accent.outlineWidth * scaleRatio * 2f
-            LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding * scaleRatio * 2f
+            LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> accent.outlineWidth.coerceAtLeast(0f) * scaleRatio * 2f
+            LayerAccentMode.BACKGROUND -> (accent.bgPadding + accent.bgCornerRadius * 0.16f).coerceAtLeast(0f) * scaleRatio * 2f
+            LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding * scaleRatio * 2f
             LayerAccentMode.SHADOW -> accent.shadowDistance * scaleRatio + accent.shadowBlur * scaleRatio
             LayerAccentMode.NONE -> 0f
         }
         val accentV = when (accent.mode) {
-            LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> accent.outlineWidth * scaleRatio * 2f
-            LayerAccentMode.BACKGROUND -> accent.bgPadding * scaleRatio * 1.1f
+            LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> accent.outlineWidth.coerceAtLeast(0f) * scaleRatio * 2f
+            LayerAccentMode.BACKGROUND -> (accent.bgPadding + accent.bgCornerRadius * 0.16f).coerceAtLeast(0f) * scaleRatio * 1.1f
             LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding * scaleRatio * 2f
             LayerAccentMode.SHADOW -> accent.shadowDistance * scaleRatio + accent.shadowBlur * scaleRatio
             LayerAccentMode.NONE -> 0f
@@ -637,12 +638,12 @@ class FontRenderEngine(private val context: Context) {
 
         if (accent.isEnabled()) {
             when (accent.mode) {
-                LayerAccentMode.OUTLINE -> if (!isPureColorEmojiFont) {
+                LayerAccentMode.OUTLINE -> if (!isPureColorEmojiFont && accent.outlineWidth > 0.05f) {
                     val outPaint = TextPaint(textPaint).apply {
                         style = Paint.Style.STROKE
                         color = accentColorInt
                         alpha = accentAlpha
-                        strokeWidth = (accent.outlineWidth.coerceIn(0.5f, 40f) * scaleRatio * 2f)
+                        strokeWidth = (accent.outlineWidth.coerceIn(0f, 120f) * scaleRatio * 2f)
                         strokeJoin = Paint.Join.ROUND
                         strokeCap = Paint.Cap.ROUND
                         clearShadowLayer()
@@ -711,8 +712,8 @@ class FontRenderEngine(private val context: Context) {
                         .draw(canvas)
                 }
                 LayerAccentMode.BACKGROUND -> {
-                    val padPx = (accent.bgPadding * scaleRatio).coerceIn(2f, 120f)
                     val cornerPx = (accent.bgCornerRadius * scaleRatio).coerceAtLeast(0f)
+                    val padPx = ((accent.bgPadding + accent.bgCornerRadius * 0.16f) * scaleRatio).coerceIn(0f, 120f)
                     val bgRect = RectF(
                         metrics.minInkLeft - padPx,
                         metrics.minInkTop - padPx * 0.55f,

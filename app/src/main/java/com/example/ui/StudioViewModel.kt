@@ -280,6 +280,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _pendingCropQueue = MutableStateFlow<List<PendingImportPhoto>>(emptyList())
     val pendingCropQueue: StateFlow<List<PendingImportPhoto>> = _pendingCropQueue.asStateFlow()
 
+    private val _isCornerPinMode = MutableStateFlow(false)
+    val isCornerPinMode: StateFlow<Boolean> = _isCornerPinMode.asStateFlow()
+
     private val _isCornerPinAddPointMode = MutableStateFlow(false)
     val isCornerPinAddPointMode: StateFlow<Boolean> = _isCornerPinAddPointMode.asStateFlow()
 
@@ -330,7 +333,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _statusBanner.value = null
     }
 
-    fun openToolDrawer(tab: ToolDrawerTab) {
+    fun toggleCornerPinMode() {
         endTransformTransaction()
         if (_isInlineTextEditing.value) {
             if (_document.value.selectedLayerId == null && _draftText.value.isNotBlank()) {
@@ -339,15 +342,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 _isInlineTextEditing.value = false
             }
         }
-        val prevTab = _activeToolDrawer.value
-        val nextTab = if (prevTab == tab) ToolDrawerTab.NONE else tab
-        _isCornerPinAddPointMode.value = false
-        if (nextTab != ToolDrawerTab.FILTER) {
-            _isEditingFillMedia.value = false
-        }
-        if (prevTab == ToolDrawerTab.CORNER_PIN && nextTab != ToolDrawerTab.CORNER_PIN) {
+        val selected = findLayerRecursive(_document.value.layers, _document.value.selectedLayerId)
+        if (selected == null) {
+            _isCornerPinMode.value = false
             restoreLocksAfterCornerPin()
-        } else if (nextTab == ToolDrawerTab.CORNER_PIN && prevTab != ToolDrawerTab.CORNER_PIN) {
+            return
+        }
+        val next = !_isCornerPinMode.value
+        _isCornerPinAddPointMode.value = false
+        _isEditingFillMedia.value = false
+        _activeToolDrawer.value = ToolDrawerTab.NONE
+        if (next) {
             if (locksBeforeCornerPin == null) {
                 locksBeforeCornerPin = _transformLocks.value
             }
@@ -357,6 +362,41 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 rotationLocked = true,
                 positionLocked = true
             )
+            _isCornerPinMode.value = true
+        } else {
+            _isCornerPinMode.value = false
+            restoreLocksAfterCornerPin()
+        }
+        val selectedNow = findLayerRecursive(_document.value.layers, _document.value.selectedLayerId)
+        if (selectedNow !is TextLayer) {
+            _draftText.value = ""
+            lastAppliedCaseMode = null
+        }
+    }
+
+    fun openToolDrawer(tab: ToolDrawerTab) {
+        if (tab == ToolDrawerTab.CORNER_PIN) {
+            toggleCornerPinMode()
+            return
+        }
+        endTransformTransaction()
+        if (_isInlineTextEditing.value) {
+            if (_document.value.selectedLayerId == null && _draftText.value.isNotBlank()) {
+                confirmTextBox()
+            } else {
+                _isInlineTextEditing.value = false
+            }
+        }
+        if (_isCornerPinMode.value) {
+            _isCornerPinMode.value = false
+            _isCornerPinAddPointMode.value = false
+            restoreLocksAfterCornerPin()
+        }
+        val prevTab = _activeToolDrawer.value
+        val nextTab = if (prevTab == tab) ToolDrawerTab.NONE else tab
+        _isCornerPinAddPointMode.value = false
+        if (nextTab != ToolDrawerTab.FILTER) {
+            _isEditingFillMedia.value = false
         }
         _activeToolDrawer.value = nextTab
         if (nextTab == ToolDrawerTab.NONE) {
@@ -372,7 +412,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         endTransformTransaction()
         _isCornerPinAddPointMode.value = false
         _isEditingFillMedia.value = false
-        if (_activeToolDrawer.value == ToolDrawerTab.CORNER_PIN) {
+        if (_isCornerPinMode.value || _activeToolDrawer.value == ToolDrawerTab.CORNER_PIN) {
+            _isCornerPinMode.value = false
             restoreLocksAfterCornerPin()
         }
         _activeToolDrawer.value = ToolDrawerTab.NONE
@@ -386,7 +427,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun confirmCornerPin() {
         endTransformTransaction()
         _isCornerPinAddPointMode.value = false
-        if (_activeToolDrawer.value == ToolDrawerTab.CORNER_PIN) {
+        if (_isCornerPinMode.value || _activeToolDrawer.value == ToolDrawerTab.CORNER_PIN) {
+            _isCornerPinMode.value = false
             restoreLocksAfterCornerPin()
             _activeToolDrawer.value = ToolDrawerTab.NONE
         }
@@ -406,11 +448,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             confirmTextBox()
             return
         }
-        val currentTab = _activeToolDrawer.value
-        if (currentTab == ToolDrawerTab.CORNER_PIN) {
-            // Corner Pin stays open until the user taps its Confirm button or switches tabs.
+        if (_isCornerPinMode.value) {
+            confirmCornerPin()
             return
         }
+        val currentTab = _activeToolDrawer.value
         if (currentTab != ToolDrawerTab.NONE) {
             if (currentTab == ToolDrawerTab.TEXT &&
                 _document.value.selectedLayerId == null &&
@@ -447,7 +489,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         endTransformTransaction()
         _isCornerPinAddPointMode.value = false
         _isEditingFillMedia.value = false
-        if (_activeToolDrawer.value == ToolDrawerTab.CORNER_PIN) {
+        if (_isCornerPinMode.value || _activeToolDrawer.value == ToolDrawerTab.CORNER_PIN) {
+            _isCornerPinMode.value = false
             restoreLocksAfterCornerPin()
         }
         _activeToolDrawer.value = ToolDrawerTab.NONE
@@ -679,6 +722,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _showLayersDrawer.value = false
         _showProjectsDrawer.value = false
         _activeToolDrawer.value = ToolDrawerTab.NONE
+        _isCornerPinMode.value = false
         _isCornerPinAddPointMode.value = false
         _isEditingFillMedia.value = false
         _eyedropperTarget.value = EyedropperTarget.NONE
@@ -716,6 +760,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _showLayersDrawer.value = false
         _showProjectsDrawer.value = false
         _activeToolDrawer.value = ToolDrawerTab.NONE
+        _isCornerPinMode.value = false
         _isCornerPinAddPointMode.value = false
         _isEditingFillMedia.value = false
         _eyedropperTarget.value = EyedropperTarget.NONE
@@ -910,7 +955,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _isEditingFillMedia.value = false
         if (layerId == null) {
             _isCornerPinAddPointMode.value = false
-            if (_activeToolDrawer.value == ToolDrawerTab.CORNER_PIN) {
+            if (_isCornerPinMode.value || _activeToolDrawer.value == ToolDrawerTab.CORNER_PIN) {
+                _isCornerPinMode.value = false
                 restoreLocksAfterCornerPin()
                 _activeToolDrawer.value = ToolDrawerTab.NONE
             } else if (_activeToolDrawer.value == ToolDrawerTab.THREE_D ||
@@ -966,6 +1012,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _isMultiSelectMode.value = false
         }
         if (targetLayer is TextLayer) {
+            if (_isCornerPinMode.value) {
+                _isCornerPinMode.value = false
+                _isCornerPinAddPointMode.value = false
+                restoreLocksAfterCornerPin()
+            }
             selectLayer(layerId)
             _activeToolDrawer.value = ToolDrawerTab.NONE
             _isInlineTextEditing.value = true
