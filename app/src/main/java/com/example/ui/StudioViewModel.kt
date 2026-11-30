@@ -74,6 +74,7 @@ enum class ToolDrawerTab(val label: String) {
     NONE(""),
     CROP("Crop"),
     COLOR("Color"),
+    OUTLINE("Outline"),
     FONT("Font"),
     PHOTO("Photo"),
     TEXT("Text"),

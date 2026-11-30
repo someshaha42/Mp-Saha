@@ -152,6 +152,7 @@ import com.example.ui.components.HorizontalLayerStrip
 import com.example.ui.components.LayersSideDrawer
 import com.example.ui.components.LineSpacingToolPanel
 import com.example.ui.components.MyProjectsSideDrawer
+import com.example.ui.components.OutlineToolPanel
 import com.example.ui.components.PendingPhotoCropOverlay
 import com.example.ui.components.PositionToolPanel
 import com.example.ui.components.RotateTransformPanel
@@ -629,6 +630,7 @@ fun EditorScreen(
             val dockedPanelHeight = when {
                 isClearTypingMode -> 136.dp
                 activeToolDrawer == ToolDrawerTab.POSITION -> (availH * 0.27f).coerceIn(168.dp, 200.dp)
+                activeToolDrawer == ToolDrawerTab.OUTLINE -> (availH * 0.34f).coerceIn(196.dp, 260.dp)
                 isSpaciousLandscapeCanvas -> (availH * 0.34f).coerceIn(148.dp, 210.dp)
                 else -> (availH * 0.25f).coerceIn(156.dp, 192.dp)
             }.coerceAtMost(maxSafeDrawerHeight)
@@ -857,6 +859,16 @@ fun EditorScreen(
                                                 }
                                             )
                                         }
+                                        ToolDrawerTab.OUTLINE -> {
+                                            OutlineToolPanel(
+                                                selectedTextLayer = selectedTextLayer,
+                                                onUpdateEffectStyleTransient = { transform ->
+                                                    viewModel.updateSelectedLayerEffectStyle(transform, transient = true)
+                                                },
+                                                onEndTransaction = { viewModel.endTransformTransaction() },
+                                                onLaunchEyedropper = { target -> viewModel.startEyedropper(target) }
+                                            )
+                                        }
                                         ToolDrawerTab.FONT -> {
                                             FontBrowserToolPanel(
                                                 selectedTextLayer = selectedTextLayer,
@@ -1021,6 +1033,14 @@ fun EditorScreen(
                                             onClick = { viewModel.openToolDrawer(ToolDrawerTab.COLOR) }
                                         ),
                                         DockToolSpec(
+                                            id = "dock_outline",
+                                            icon = Icons.Rounded.AutoAwesome,
+                                            label = "Outline",
+                                            selected = activeToolDrawer == ToolDrawerTab.OUTLINE,
+                                            tag = "bottom_tool_outline",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.OUTLINE) }
+                                        ),
+                                        DockToolSpec(
                                             id = "dock_spacing",
                                             icon = Icons.Rounded.SwapHoriz,
                                             label = "Spacing",
@@ -1106,7 +1126,7 @@ fun EditorScreen(
 
                                 if (dockTools.isNotEmpty()) {
                                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                        val cols = (maxWidth / 66.dp).toInt().coerceIn(2, 6)
+                                        val cols = (maxWidth / 60.dp).toInt().coerceIn(2, 6)
                                         val maxSpareRows = if (activeToolDrawer != ToolDrawerTab.NONE) {
                                             1
                                         } else {

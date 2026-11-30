@@ -1899,14 +1899,14 @@ private fun RenderCanvasLayerNode(
                         } else 0
                         val accentBleed = if (layer.accent.isEnabled()) {
                             val rawBleed = when (layer.accent.mode) {
+                                com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowBlur * 0.6f + 8f
                                 com.example.model.LayerAccentMode.OUTLINE,
-                                com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
+                                com.example.model.LayerAccentMode.REVERSE_OUTLINE -> 6f
                                 com.example.model.LayerAccentMode.BACKGROUND,
-                                com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding * 1.7f + 10f
-                                com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowDistance + layer.accent.shadowBlur * 1.5f + 8f
+                                com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> 4f
                                 com.example.model.LayerAccentMode.NONE -> 0f
                             }
-                            (rawBleed * (effPx / 36f) * texScale).roundToInt().coerceIn(0, 200)
+                            (rawBleed * (effPx / 36f) * texScale).roundToInt().coerceIn(0, 120)
                         } else 0
                         val totalBleed = maxOf(glowBleed, accentBleed)
                         val fullTw = (tw + totalBleed * 2).coerceAtMost(1560)
@@ -2832,14 +2832,14 @@ private fun renderGroupChildToAndroidCanvas(
                 } else 0
                 val accentBleed = if (layer.accent.isEnabled()) {
                     val rawBleed = when (layer.accent.mode) {
+                        com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowBlur * 0.6f + 8f
                         com.example.model.LayerAccentMode.OUTLINE,
-                        com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
+                        com.example.model.LayerAccentMode.REVERSE_OUTLINE -> 6f
                         com.example.model.LayerAccentMode.BACKGROUND,
-                        com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding * 1.7f + 10f
-                        com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowDistance + layer.accent.shadowBlur * 1.5f + 8f
+                        com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> 4f
                         com.example.model.LayerAccentMode.NONE -> 0f
                     }
-                    (rawBleed * (effPx / 36f)).roundToInt().coerceIn(0, 180)
+                    (rawBleed * (effPx / 36f)).roundToInt().coerceIn(0, 120)
                 } else 0
                 val totalBleed = maxOf(glowBleed, accentBleed)
                 val fullTw = (tw + totalBleed * 2).coerceAtMost(1280)

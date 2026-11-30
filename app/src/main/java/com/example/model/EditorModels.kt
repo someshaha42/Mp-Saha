@@ -306,12 +306,33 @@ data class LayerAccentStyle(
     val mode: LayerAccentMode = LayerAccentMode.NONE,
     val outlineWidth: Float = 4f,
     val accentColorArgb: Long = 0xFF000000L,
-    val bgCornerRadius: Float = 16f,
-    val bgPadding: Float = 14f,
+    val accentOpacity: Float = 1f,
+    val bgCornerRadius: Float = 0f,
+    val bgPadding: Float = 0f,
+    val bgPaddingLeft: Float = 0f,
+    val bgPaddingRight: Float = 0f,
+    val bgPaddingTop: Float = 0f,
+    val bgPaddingBottom: Float = 0f,
     val shadowBlur: Float = 12f,
-    val shadowDistance: Float = 10f
+    val shadowDistance: Float = 0f,
+    val shadowSpread: Float = 10f
 ) {
     fun isEnabled(): Boolean = mode != LayerAccentMode.NONE
+
+    private val hasSidePaddingOverride: Boolean
+        get() = bgPaddingLeft != 0f || bgPaddingRight != 0f || bgPaddingTop != 0f || bgPaddingBottom != 0f
+
+    val effectiveBgPaddingLeft: Float
+        get() = if (hasSidePaddingOverride) bgPaddingLeft else bgPadding
+
+    val effectiveBgPaddingRight: Float
+        get() = if (hasSidePaddingOverride) bgPaddingRight else bgPadding
+
+    val effectiveBgPaddingTop: Float
+        get() = if (hasSidePaddingOverride) bgPaddingTop else bgPadding
+
+    val effectiveBgPaddingBottom: Float
+        get() = if (hasSidePaddingOverride) bgPaddingBottom else bgPadding
 }
 
 @Serializable
