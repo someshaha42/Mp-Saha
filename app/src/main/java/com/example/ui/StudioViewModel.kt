@@ -2,7 +2,9 @@ package com.example.ui
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.RectF
 import android.net.Uri
+import com.example.data.LayerEffectsHelper
 import com.example.data.LayerTransformMatrix
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -2094,32 +2096,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val safeW = canvasWpx.coerceAtLeast(1f)
         val safeH = canvasHpx.coerceAtLeast(1f)
 
-        if (action == CanvasAlignAction.CENTER_X) {
-            commitChange { doc ->
-                doc.copy(
-                    layers = mapLayerRecursive(doc.layers, selId) { layer ->
-                        if (layer.locked) layer else layer.withBaseTransform(offsetXNorm = 0f)
-                    }
-                )
-            }
-            return
-        }
-        if (action == CanvasAlignAction.CENTER_Y) {
-            commitChange { doc ->
-                doc.copy(
-                    layers = mapLayerRecursive(doc.layers, selId) { layer ->
-                        if (layer.locked) layer else layer.withBaseTransform(offsetYNorm = 0f)
-                    }
-                )
-            }
-            return
-        }
-
         val baseUnitPx = minOf(safeW, safeH)
+        var contentNorm = RectF(0f, 0f, 1f, 1f)
         val (boxWpx, boxHpx) = when (target) {
             is ImageLayer -> {
                 val bmp = _imageBitmaps.value[target.uriString]
                 val cropNorm = target.crop.normalized()
+                if (bmp != null) {
+                    contentNorm = LayerEffectsHelper.computeTightOpaqueBoundsNorm(bmp, cropNorm, target.cropShape)
+                }
                 val rawW = bmp?.width ?: target.originalWidth.coerceAtLeast(1)
                 val rawH = bmp?.height ?: target.originalHeight.coerceAtLeast(1)
                 val srcW = ((cropNorm.right - cropNorm.left) * rawW).roundToInt().coerceAtLeast(1)
@@ -2142,7 +2127,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     appEmojiFontId = doc.appEmojiFontId,
                     exactWrapWidthPx = exactWrapPx
                 )
-                measured.widthPx.coerceAtLeast(24f) to measured.heightPx.coerceAtLeast(24f)
+                measured.widthPx.coerceAtLeast(4f) to measured.heightPx.coerceAtLeast(4f)
             }
             is GroupLayer -> {
                 val bp = (baseUnitPx * 0.64f).coerceAtLeast(24f)
@@ -2151,13 +2136,35 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         val lc = target.liveCrop.normalized()
-        val effNormL = if (target.flipHorizontal) (1f - lc.right).coerceIn(0f, 1f) else lc.left
-        val effNormR = if (target.flipHorizontal) (1f - lc.left).coerceIn(0f, 1f) else lc.right
+        val baseL: Float
+        val baseT: Float
+        val baseR: Float
+        val baseB: Float
+        if (target.liveCrop.isFull()) {
+            baseL = contentNorm.left
+            baseT = contentNorm.top
+            baseR = contentNorm.right
+            baseB = contentNorm.bottom
+        } else {
+            val l = maxOf(contentNorm.left, lc.left)
+            val t = maxOf(contentNorm.top, lc.top)
+            val r = minOf(contentNorm.right, lc.right)
+            val b = minOf(contentNorm.bottom, lc.bottom)
+            if (r > l + 0.02f && b > t + 0.02f) {
+                baseL = l; baseT = t; baseR = r; baseB = b
+            } else {
+                baseL = contentNorm.left; baseT = contentNorm.top; baseR = contentNorm.right; baseB = contentNorm.bottom
+            }
+        }
+        val effNormL = if (target.flipHorizontal) (1f - baseR).coerceIn(0f, 1f) else baseL
+        val effNormR = if (target.flipHorizontal) (1f - baseL).coerceIn(0f, 1f) else baseR
+        val effNormT = if (target.flipVertical) (1f - baseB).coerceIn(0f, 1f) else baseT
+        val effNormB = if (target.flipVertical) (1f - baseT).coerceIn(0f, 1f) else baseB
         val quadPts = LayerTransformMatrix.mapQuadForRect(
             left = effNormL * boxWpx,
-            top = lc.top * boxHpx,
+            top = effNormT * boxHpx,
             right = effNormR * boxWpx,
-            bottom = lc.bottom * boxHpx,
+            bottom = effNormB * boxHpx,
             boxW = boxWpx,
             boxH = boxHpx,
             transform3D = target.transform3D,
@@ -2204,8 +2211,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             CanvasAlignAction.BOTTOM -> layer.withBaseTransform(
                                 offsetYNorm = ((safeH * 0.5f - maxRy) / safeH).coerceIn(-0.98f, 0.98f)
                             )
-                            CanvasAlignAction.CENTER_X -> layer.withBaseTransform(offsetXNorm = 0f)
-                            CanvasAlignAction.CENTER_Y -> layer.withBaseTransform(offsetYNorm = 0f)
+                            CanvasAlignAction.CENTER_X -> layer.withBaseTransform(
+                                offsetXNorm = ((-(minRx + maxRx) * 0.5f) / safeW).coerceIn(-0.98f, 0.98f)
+                            )
+                            CanvasAlignAction.CENTER_Y -> layer.withBaseTransform(
+                                offsetYNorm = ((-(minRy + maxRy) * 0.5f) / safeH).coerceIn(-0.98f, 0.98f)
+                            )
                         }
                     }
                 }
@@ -2407,6 +2418,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun mergeLayersToGroup(layerIds: Set<String>) {
+        if (layerIds.size < 2) {
+            _statusBanner.value = "Select 2+ layers to merge"
+            return
+        }
+        val doc = _document.value
+        val topSelected = doc.layers.filter { it.id in layerIds }
+        if (topSelected.size < 2) {
+            _statusBanner.value = "Select 2+ layers to merge"
+            return
+        }
+        commitChange { current -> createGroupFromSelection(current, layerIds) }
+        _isMultiSelectMode.value = false
+    }
+
     fun flipLayerHorizontal(layerId: String) {
         val target = findLayerRecursive(_document.value.layers, layerId) ?: return
         if (target.locked) return
@@ -2414,6 +2440,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             doc.copy(
                 layers = mapLayerRecursive(doc.layers, layerId) { layer ->
                     layer.withBaseTransform(flipHorizontal = !layer.flipHorizontal)
+                }
+            )
+        }
+    }
+
+    fun flipLayerVertical(layerId: String) {
+        val target = findLayerRecursive(_document.value.layers, layerId) ?: return
+        if (target.locked) return
+        commitChange { doc ->
+            doc.copy(
+                layers = mapLayerRecursive(doc.layers, layerId) { layer ->
+                    layer.withBaseTransform(flipVertical = !layer.flipVertical)
                 }
             )
         }

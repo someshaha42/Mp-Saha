@@ -628,6 +628,7 @@ fun EditorScreen(
             val maxSafeDrawerHeight = (availH - bottomBarReserveDp - 120.dp).coerceAtLeast(96.dp)
             val dockedPanelHeight = when {
                 isClearTypingMode -> 136.dp
+                activeToolDrawer == ToolDrawerTab.POSITION -> (availH * 0.27f).coerceIn(168.dp, 200.dp)
                 isSpaciousLandscapeCanvas -> (availH * 0.34f).coerceIn(148.dp, 210.dp)
                 else -> (availH * 0.25f).coerceIn(156.dp, 192.dp)
             }.coerceAtMost(maxSafeDrawerHeight)
@@ -1105,7 +1106,7 @@ fun EditorScreen(
 
                                 if (dockTools.isNotEmpty()) {
                                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                        val cols = (maxWidth / 76.dp).toInt().coerceIn(2, 6)
+                                        val cols = (maxWidth / 66.dp).toInt().coerceIn(2, 6)
                                         val maxSpareRows = if (activeToolDrawer != ToolDrawerTab.NONE) {
                                             1
                                         } else {
@@ -1365,9 +1366,13 @@ fun EditorScreen(
                     onHoldSelectMulti = { viewModel.enterMultiSelectWithLayer(it) },
                     onToggleVisibility = { viewModel.toggleLayerVisibility(it) },
                     onToggleLock = { viewModel.toggleLayerLock(it) },
+                    onDuplicateLayer = { viewModel.duplicateLayer(it) },
+                    onFlipHorizontal = { viewModel.flipLayerHorizontal(it) },
+                    onFlipVertical = { viewModel.flipLayerVertical(it) },
                     onDeleteLayer = { viewModel.deleteLayer(it) },
                     onMoveLayerOrder = { id, dir -> viewModel.moveLayerOrder(id, dir) },
                     onGroupSelected = { viewModel.handleGroupAction() },
+                    onMergeLayersToGroup = { ids -> viewModel.mergeLayersToGroup(ids) },
                     onToggleGroupExpanded = { viewModel.toggleGroupExpanded(it) },
                     onUngroupLayer = { viewModel.ungroupLayer(it) },
                     onClose = { viewModel.setShowLayersDrawer(false) }

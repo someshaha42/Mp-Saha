@@ -437,7 +437,7 @@ data class BackgroundConfig(
 )
 
 val EditorLayer.flipH: Boolean get() = flipHorizontal
-val EditorLayer.flipV: Boolean get() = false
+val EditorLayer.flipV: Boolean get() = flipVertical
 
 
 @Serializable
@@ -457,6 +457,7 @@ sealed interface EditorLayer {
     val stretchX: Float
     val stretchY: Float
     val flipHorizontal: Boolean
+    val flipVertical: Boolean
     val rotationDeg: Float
     val opacity: Float
     val visible: Boolean
@@ -477,6 +478,7 @@ sealed interface EditorLayer {
         stretchX: Float = this.stretchX,
         stretchY: Float = this.stretchY,
         flipHorizontal: Boolean = this.flipHorizontal,
+        flipVertical: Boolean = this.flipVertical,
         rotationDeg: Float = this.rotationDeg,
         opacity: Float = this.opacity,
         visible: Boolean = this.visible,
@@ -522,6 +524,7 @@ data class ImageLayer(
     override val stretchX: Float = 1f,
     override val stretchY: Float = 1f,
     override val flipHorizontal: Boolean = false,
+    override val flipVertical: Boolean = false,
     override val rotationDeg: Float = 0f,
     override val opacity: Float = 1f,
     override val visible: Boolean = true,
@@ -540,6 +543,7 @@ data class ImageLayer(
         stretchX: Float,
         stretchY: Float,
         flipHorizontal: Boolean,
+        flipVertical: Boolean,
         rotationDeg: Float,
         opacity: Float,
         visible: Boolean,
@@ -551,6 +555,7 @@ data class ImageLayer(
         stretchX = stretchX,
         stretchY = stretchY,
         flipHorizontal = flipHorizontal,
+        flipVertical = flipVertical,
         rotationDeg = rotationDeg,
         opacity = opacity,
         visible = visible,
@@ -607,6 +612,7 @@ data class TextLayer(
     override val stretchX: Float = 1f,
     override val stretchY: Float = 1f,
     override val flipHorizontal: Boolean = false,
+    override val flipVertical: Boolean = false,
     override val rotationDeg: Float = 0f,
     override val opacity: Float = 1f,
     override val visible: Boolean = true,
@@ -638,6 +644,7 @@ data class TextLayer(
         stretchX: Float,
         stretchY: Float,
         flipHorizontal: Boolean,
+        flipVertical: Boolean,
         rotationDeg: Float,
         opacity: Float,
         visible: Boolean,
@@ -649,6 +656,7 @@ data class TextLayer(
         stretchX = stretchX,
         stretchY = stretchY,
         flipHorizontal = flipHorizontal,
+        flipVertical = flipVertical,
         rotationDeg = rotationDeg,
         opacity = opacity,
         visible = visible,
@@ -699,6 +707,7 @@ data class GroupLayer(
     override val stretchX: Float = 1f,
     override val stretchY: Float = 1f,
     override val flipHorizontal: Boolean = false,
+    override val flipVertical: Boolean = false,
     override val rotationDeg: Float = 0f,
     override val opacity: Float = 1f,
     override val visible: Boolean = true,
@@ -719,6 +728,7 @@ data class GroupLayer(
         stretchX: Float,
         stretchY: Float,
         flipHorizontal: Boolean,
+        flipVertical: Boolean,
         rotationDeg: Float,
         opacity: Float,
         visible: Boolean,
@@ -730,6 +740,7 @@ data class GroupLayer(
         stretchX = stretchX,
         stretchY = stretchY,
         flipHorizontal = flipHorizontal,
+        flipVertical = flipVertical,
         rotationDeg = rotationDeg,
         opacity = opacity,
         visible = visible,

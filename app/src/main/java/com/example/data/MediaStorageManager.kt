@@ -231,7 +231,7 @@ class MediaStorageManager(private val context: Context) {
         canvas.rotate(layer.rotationDeg)
         canvas.scale(
             layer.scale * layer.stretchX * if (layer.flipHorizontal) -1f else 1f,
-            layer.scale * layer.stretchY
+            layer.scale * layer.stretchY * if (layer.flipVertical) -1f else 1f
         )
 
         when (layer) {

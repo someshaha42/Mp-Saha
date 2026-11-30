@@ -1073,8 +1073,8 @@ private fun RenderCanvasLayerNode(
                     val blurredGhost = remember(styledGroupBmp, isBeingCornerPinned) {
                         if (isBeingCornerPinned) LayerTransformMatrix.createFastBlurPreview(styledGroupBmp) else null
                     }
-                    val groupEffNorm = remember(layer.liveCrop, isBeingCropped, layer.flipHorizontal) {
-                        computeEffectiveNormalizedRect(RectF(0f, 0f, 1f, 1f), layer.liveCrop, isBeingCropped, layer.flipHorizontal)
+                    val groupEffNorm = remember(layer.liveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical) {
+                        computeEffectiveNormalizedRect(RectF(0f, 0f, 1f, 1f), layer.liveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical)
                     }
                     val groupEffLocalRect = remember(groupEffNorm, boxPx) {
                         RectF(
@@ -1114,7 +1114,10 @@ private fun RenderCanvasLayerNode(
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .size(boxDp)
-                                .graphicsLayer { scaleX = if (layer.flipHorizontal) -1f else 1f }
+                                .graphicsLayer {
+                                    scaleX = if (layer.flipHorizontal) -1f else 1f
+                                    scaleY = if (layer.flipVertical) -1f else 1f
+                                }
                         ) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 drawIntoCanvas { canvas ->
@@ -1269,7 +1272,10 @@ private fun RenderCanvasLayerNode(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .graphicsLayer { scaleX = if (layer.flipHorizontal) -1f else 1f },
+                                .graphicsLayer {
+                                    scaleX = if (layer.flipHorizontal) -1f else 1f
+                                    scaleY = if (layer.flipVertical) -1f else 1f
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             layer.children.forEach { child ->
@@ -1374,8 +1380,8 @@ private fun RenderCanvasLayerNode(
                     val tightContentNorm = remember(bmp, cropNorm, layer.cropShape) {
                         LayerEffectsHelper.computeTightOpaqueBoundsNorm(bmp, cropNorm, layer.cropShape)
                     }
-                    val imgEffNorm = remember(tightContentNorm, layer.liveCrop, isBeingCropped, layer.flipHorizontal) {
-                        computeEffectiveNormalizedRect(tightContentNorm, layer.liveCrop, isBeingCropped, layer.flipHorizontal)
+                    val imgEffNorm = remember(tightContentNorm, layer.liveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical) {
+                        computeEffectiveNormalizedRect(tightContentNorm, layer.liveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical)
                     }
                     val imgEffLocalRect = remember(imgEffNorm, boxWpx, boxHpx) {
                         RectF(
@@ -1470,7 +1476,10 @@ private fun RenderCanvasLayerNode(
                                 modifier = Modifier
                                     .align(Alignment.Center)
                                     .then(fitModifier)
-                                    .graphicsLayer { scaleX = if (layer.flipHorizontal) -1f else 1f }
+                                    .graphicsLayer {
+                                        scaleX = if (layer.flipHorizontal) -1f else 1f
+                                        scaleY = if (layer.flipVertical) -1f else 1f
+                                    }
                             ) {
                                 Canvas(modifier = Modifier.fillMaxSize()) {
                                     drawIntoCanvas { canvas ->
@@ -1641,7 +1650,10 @@ private fun RenderCanvasLayerNode(
                                 modifier = Modifier
                                     .align(Alignment.Center)
                                     .then(fitModifier)
-                                    .graphicsLayer { scaleX = if (layer.flipHorizontal) -1f else 1f }
+                                    .graphicsLayer {
+                                        scaleX = if (layer.flipHorizontal) -1f else 1f
+                                        scaleY = if (layer.flipVertical) -1f else 1f
+                                    }
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -1819,8 +1831,8 @@ private fun RenderCanvasLayerNode(
                 val boxWdp = with(LocalDensity.current) { boxWpx.toDp() }
                 val boxHdp = with(LocalDensity.current) { boxHpx.toDp() }
 
-                val textEffNorm = remember(layer.liveCrop, isBeingCropped, layer.flipHorizontal) {
-                    computeEffectiveNormalizedRect(RectF(0f, 0f, 1f, 1f), layer.liveCrop, isBeingCropped, layer.flipHorizontal)
+                val textEffNorm = remember(layer.liveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical) {
+                    computeEffectiveNormalizedRect(RectF(0f, 0f, 1f, 1f), layer.liveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical)
                 }
                 val textEffLocalRect = remember(textEffNorm, boxWpx, boxHpx) {
                     RectF(
@@ -1964,7 +1976,10 @@ private fun RenderCanvasLayerNode(
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .size(width = boxWdp, height = boxHdp)
-                                .graphicsLayer { scaleX = if (layer.flipHorizontal) -1f else 1f }
+                                .graphicsLayer {
+                                    scaleX = if (layer.flipHorizontal) -1f else 1f
+                                    scaleY = if (layer.flipVertical) -1f else 1f
+                                }
                         ) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 drawIntoCanvas { canvas ->
@@ -2128,7 +2143,10 @@ private fun RenderCanvasLayerNode(
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .size(width = boxWdp, height = boxHdp)
-                                .graphicsLayer { scaleX = if (layer.flipHorizontal) -1f else 1f }
+                                .graphicsLayer {
+                                    scaleX = if (layer.flipHorizontal) -1f else 1f
+                                    scaleY = if (layer.flipVertical) -1f else 1f
+                                }
                         ) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 drawIntoCanvas { canvas ->
@@ -2699,7 +2717,7 @@ private fun renderGroupChildToAndroidCanvas(
     canvas.rotate(layer.rotationDeg)
     canvas.scale(
         layer.scale * layer.stretchX * if (layer.flipHorizontal) -1f else 1f,
-        layer.scale * layer.stretchY
+        layer.scale * layer.stretchY * if (layer.flipVertical) -1f else 1f
     )
 
     when (layer) {
@@ -3587,7 +3605,8 @@ private fun computeEffectiveNormalizedRect(
     contentNorm: RectF,
     liveCrop: ImageCropRect,
     isBeingCropped: Boolean,
-    flipHorizontal: Boolean = false
+    flipHorizontal: Boolean = false,
+    flipVertical: Boolean = false
 ): RectF {
     val l: Float
     val t: Float
@@ -3610,10 +3629,15 @@ private fun computeEffectiveNormalizedRect(
     } else {
         contentNorm
     }
-    return if (flipHorizontal) {
+    val hFlipped = if (flipHorizontal) {
         RectF(1f - base.right, base.top, 1f - base.left, base.bottom)
     } else {
         base
+    }
+    return if (flipVertical) {
+        RectF(hFlipped.left, 1f - hFlipped.bottom, hFlipped.right, 1f - hFlipped.top)
+    } else {
+        hFlipped
     }
 }
 

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -56,12 +57,9 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FolderCopy
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FlipToBack
 import androidx.compose.material.icons.rounded.FlipToFront
+import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatItalic
@@ -74,6 +72,8 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -98,6 +98,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -110,6 +111,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -133,8 +135,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import com.example.data.MediaStorageManager
 import com.example.data.ProjectEntity
@@ -380,11 +385,9 @@ private fun LayerMiniThumbnail(
 
 /**
  * Right-Half Side Layers Drawer opened from the top "Layers" button:
- * - Covers the right ~52% of the canvas area top-to-bottom, vertically scrollable.
- * - Each row shows Hide & Lock controls on its right side.
- * - Holding a row for ~1.8s-2s selects it into Multi-Select mode (tapping others adds to selection).
- * - When 2+ layers are selected, offers a "Group / Merge" button to join them so they move together.
- * - No Align button anywhere.
+ * - Each layer row defaults to Hide & Lock controls and drag-to-reorder up/down.
+ * - Tapping a layer opens a floating options menu (Duplicate, Flip Horizontal, Flip Vertical, Delete).
+ * - A floating bottom Merge tool enters checkbox multi-select mode with a confirm (✓) button to group layers.
  */
 @Composable
 fun LayersSideDrawer(
@@ -397,15 +400,31 @@ fun LayersSideDrawer(
     onHoldSelectMulti: (String) -> Unit,
     onToggleVisibility: (String) -> Unit,
     onToggleLock: (String) -> Unit,
+    onDuplicateLayer: (String) -> Unit,
+    onFlipHorizontal: (String) -> Unit,
+    onFlipVertical: (String) -> Unit,
     onDeleteLayer: (String) -> Unit,
     onMoveLayerOrder: (String, Int) -> Unit,
     onGroupSelected: () -> Unit,
+    onMergeLayersToGroup: (Set<String>) -> Unit,
     onToggleGroupExpanded: (String) -> Unit,
     onUngroupLayer: (String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val displayLayers = remember(layers) { layers.reversed() }
+
+    var popupLayerId by remember { mutableStateOf<String?>(null) }
+    var isMergeCheckMode by remember { mutableStateOf(false) }
+    var mergeCheckedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    LaunchedEffect(layers) {
+        val topIds = layers.map { it.id }.toSet()
+        mergeCheckedIds = mergeCheckedIds.filter { it in topIds }.toSet()
+        if (popupLayerId != null && !layers.any { it.id == popupLayerId || (it is GroupLayer && it.children.any { c -> c.id == popupLayerId }) }) {
+            popupLayerId = null
+        }
+    }
 
     var drawerDragX by remember { mutableFloatStateOf(0f) }
     val drawerDismissPx = with(LocalDensity.current) { 48.dp.toPx() }
@@ -426,6 +445,7 @@ fun LayersSideDrawer(
                         drawerDragX += dragAmount
                         if (drawerDragX > drawerDismissPx) {
                             drawerDragX = 0f
+                            popupLayerId = null
                             onClose()
                         }
                     }
@@ -450,100 +470,262 @@ fun LayersSideDrawer(
                         fontWeight = FontWeight.Bold
                     )
                 }
-                IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                IconButton(
+                    onClick = {
+                        popupLayerId = null
+                        onClose()
+                    },
+                    modifier = Modifier.size(32.dp)
+                ) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close Layers", modifier = Modifier.size(18.dp))
                 }
             }
 
-            if (selectionOrder.size >= 2) {
-                Button(
-                    onClick = onGroupSelected,
-                    colors = ButtonDefaults.buttonColors(containerColor = StudioPurple, contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                        .testTag("drawer_merge_group_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.MergeType, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Merge / Group (${selectionOrder.size})", fontWeight = FontWeight.Bold, maxLines = 1)
-                }
-            } else {
-                Text(
-                    text = if (isMultiSelectMode) "Tap layers to select & merge" else "Hold 0.5s to select • Drag ≡ to reorder",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
-                )
-            }
+            Text(
+                text = if (isMergeCheckMode) {
+                    "Select layers to merge (${mergeCheckedIds.size})"
+                } else {
+                    "Tap layer for options • Drag ≡ to reorder"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isMergeCheckMode) StudioPurple else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+            )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
 
-            if (layers.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "No Layers",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(displayLayers, key = { it.id }) { layer ->
-                        DrawerLayerRow(
-                            layer = layer,
-                            selectedLayerId = selectedLayerId,
-                            selectionOrder = selectionOrder,
-                            imageBitmaps = imageBitmaps,
-                            onSelectLayer = onSelectLayer,
-                            onHoldSelectMulti = onHoldSelectMulti,
-                            onToggleVisibility = onToggleVisibility,
-                            onToggleLock = onToggleLock,
-                            onDeleteLayer = onDeleteLayer,
-                            onMoveUp = { onMoveLayerOrder(layer.id, +1) },
-                            onMoveDown = { onMoveLayerOrder(layer.id, -1) },
-                            onToggleGroupExpand = if (layer is GroupLayer) {
-                                { onToggleGroupExpanded(layer.id) }
-                            } else null,
-                            onUngroup = if (layer is GroupLayer) {
-                                { onUngroupLayer(layer.id) }
-                            } else null
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                if (layers.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No Layers",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 76.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(displayLayers, key = { it.id }) { layer ->
+                            val isChecked = layer.id in mergeCheckedIds
+                            DrawerLayerRow(
+                                layer = layer,
+                                selectedLayerId = selectedLayerId,
+                                selectionOrder = selectionOrder,
+                                imageBitmaps = imageBitmaps,
+                                isMergeCheckMode = isMergeCheckMode,
+                                isMergeChecked = isChecked,
+                                showActionPopup = !isMergeCheckMode && popupLayerId == layer.id,
+                                onDismissActionPopup = {
+                                    if (popupLayerId == layer.id) popupLayerId = null
+                                },
+                                onTapRow = {
+                                    if (isMergeCheckMode) {
+                                        mergeCheckedIds = if (layer.id in mergeCheckedIds) {
+                                            mergeCheckedIds - layer.id
+                                        } else {
+                                            mergeCheckedIds + layer.id
+                                        }
+                                    } else {
+                                        onSelectLayer(layer.id)
+                                        popupLayerId = if (popupLayerId == layer.id) null else layer.id
+                                    }
+                                },
+                                onToggleVisibility = onToggleVisibility,
+                                onToggleLock = onToggleLock,
+                                onDuplicateLayer = {
+                                    popupLayerId = null
+                                    onDuplicateLayer(layer.id)
+                                },
+                                onFlipHorizontal = {
+                                    popupLayerId = null
+                                    onFlipHorizontal(layer.id)
+                                },
+                                onFlipVertical = {
+                                    popupLayerId = null
+                                    onFlipVertical(layer.id)
+                                },
+                                onDeleteLayer = {
+                                    popupLayerId = null
+                                    onDeleteLayer(layer.id)
+                                },
+                                onMoveUp = { onMoveLayerOrder(layer.id, +1) },
+                                onMoveDown = { onMoveLayerOrder(layer.id, -1) },
+                                onToggleGroupExpand = if (layer is GroupLayer) {
+                                    { onToggleGroupExpanded(layer.id) }
+                                } else null,
+                                onUngroup = if (layer is GroupLayer) {
+                                    { onUngroupLayer(layer.id) }
+                                } else null
+                            )
 
-                        if (layer is GroupLayer && layer.isExpanded) {
-                            Column(
+                            if (!isMergeCheckMode && layer is GroupLayer && layer.isExpanded) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, top = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    layer.children.reversed().forEach { child ->
+                                        DrawerLayerRow(
+                                            layer = child,
+                                            selectedLayerId = selectedLayerId,
+                                            selectionOrder = selectionOrder,
+                                            imageBitmaps = imageBitmaps,
+                                            isMergeCheckMode = false,
+                                            isMergeChecked = false,
+                                            showActionPopup = popupLayerId == child.id,
+                                            onDismissActionPopup = {
+                                                if (popupLayerId == child.id) popupLayerId = null
+                                            },
+                                            onTapRow = {
+                                                onSelectLayer(child.id)
+                                                popupLayerId = if (popupLayerId == child.id) null else child.id
+                                            },
+                                            onToggleVisibility = onToggleVisibility,
+                                            onToggleLock = onToggleLock,
+                                            onDuplicateLayer = {
+                                                popupLayerId = null
+                                                onDuplicateLayer(child.id)
+                                            },
+                                            onFlipHorizontal = {
+                                                popupLayerId = null
+                                                onFlipHorizontal(child.id)
+                                            },
+                                            onFlipVertical = {
+                                                popupLayerId = null
+                                                onFlipVertical(child.id)
+                                            },
+                                            onDeleteLayer = {
+                                                popupLayerId = null
+                                                onDeleteLayer(child.id)
+                                            },
+                                            onMoveUp = { onMoveLayerOrder(child.id, +1) },
+                                            onMoveDown = { onMoveLayerOrder(child.id, -1) },
+                                            onToggleGroupExpand = null,
+                                            onUngroup = null
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Floating bottom Merge Tool inside the Layers Drawer
+                if (layers.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 12.dp, start = 10.dp, end = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!isMergeCheckMode) {
+                            Surface(
+                                onClick = {
+                                    popupLayerId = null
+                                    mergeCheckedIds = emptySet()
+                                    isMergeCheckMode = true
+                                },
+                                shape = CircleShape,
+                                color = Color.White,
+                                shadowElevation = 6.dp,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 14.dp, top = 4.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    .size(46.dp)
+                                    .testTag("drawer_merge_mode_button")
                             ) {
-                                layer.children.reversed().forEach { child ->
-                                    DrawerLayerRow(
-                                        layer = child,
-                                        selectedLayerId = selectedLayerId,
-                                        selectionOrder = selectionOrder,
-                                        imageBitmaps = imageBitmaps,
-                                        onSelectLayer = onSelectLayer,
-                                        onHoldSelectMulti = onHoldSelectMulti,
-                                        onToggleVisibility = onToggleVisibility,
-                                        onToggleLock = onToggleLock,
-                                        onDeleteLayer = onDeleteLayer,
-                                        onMoveUp = { onMoveLayerOrder(child.id, +1) },
-                                        onMoveDown = { onMoveLayerOrder(child.id, -1) },
-                                        onToggleGroupExpand = null,
-                                        onUngroup = null
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Checklist,
+                                        contentDescription = "Select Layers to Merge",
+                                        tint = Color(0xFF1F242D),
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            // Cancel merge selection
+                            Surface(
+                                onClick = {
+                                    isMergeCheckMode = false
+                                    mergeCheckedIds = emptySet()
+                                },
+                                shape = CircleShape,
+                                color = Color.White,
+                                shadowElevation = 6.dp,
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .testTag("drawer_merge_cancel_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Cancel Merge Selection",
+                                        tint = Color(0xFF1F242D),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            // Merge icon button
+                            Surface(
+                                onClick = {
+                                    onMergeLayersToGroup(mergeCheckedIds)
+                                    if (mergeCheckedIds.size >= 2) {
+                                        isMergeCheckMode = false
+                                        mergeCheckedIds = emptySet()
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = Color.White,
+                                shadowElevation = 6.dp,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .testTag("drawer_merge_action_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.MergeType,
+                                        contentDescription = "Merge Selected Layers",
+                                        tint = if (mergeCheckedIds.size >= 2) StudioPurple else Color(0xFF6B7280),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+
+                            // Tick confirm button
+                            Surface(
+                                onClick = {
+                                    onMergeLayersToGroup(mergeCheckedIds)
+                                    if (mergeCheckedIds.size >= 2) {
+                                        isMergeCheckMode = false
+                                        mergeCheckedIds = emptySet()
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = if (mergeCheckedIds.size >= 2) Color(0xFF00A896) else Color.White,
+                                shadowElevation = 6.dp,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .testTag("drawer_merge_confirm_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Confirm Merge to Group",
+                                        tint = if (mergeCheckedIds.size >= 2) Color.White else Color(0xFF9CA3AF),
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
                             }
@@ -561,206 +743,306 @@ private fun DrawerLayerRow(
     selectedLayerId: String?,
     selectionOrder: List<String>,
     imageBitmaps: Map<String, Bitmap>,
-    onSelectLayer: (String) -> Unit,
-    onHoldSelectMulti: (String) -> Unit,
+    isMergeCheckMode: Boolean,
+    isMergeChecked: Boolean,
+    showActionPopup: Boolean,
+    onDismissActionPopup: () -> Unit,
+    onTapRow: () -> Unit,
     onToggleVisibility: (String) -> Unit,
     onToggleLock: (String) -> Unit,
-    onDeleteLayer: (String) -> Unit,
+    onDuplicateLayer: () -> Unit,
+    onFlipHorizontal: () -> Unit,
+    onFlipVertical: () -> Unit,
+    onDeleteLayer: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onToggleGroupExpand: (() -> Unit)?,
     onUngroup: (() -> Unit)?
 ) {
-    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
     val selIndex = selectionOrder.indexOf(layer.id)
-    val isSelected = layer.id == selectedLayerId || selIndex >= 0
-    val dragStepPx = with(LocalDensity.current) { 38.dp.toPx() }
+    val isSelected = if (isMergeCheckMode) isMergeChecked else (layer.id == selectedLayerId || selIndex >= 0)
+    val dragStepPx = with(density) { 34.dp.toPx() }
     var dragAccumY by remember(layer.id) { mutableFloatStateOf(0f) }
     var lastReorderTime by remember(layer.id) { mutableLongStateOf(0L) }
     var isReordering by remember(layer.id) { mutableStateOf(false) }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .zIndex(if (isReordering) 5f else 0f)
-            .graphicsLayer {
-                translationY = (dragAccumY * 0.45f).coerceIn(-24f, 24f)
-            }
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                when {
-                    selIndex >= 0 && selectionOrder.size > 1 -> StudioPurple.copy(alpha = 0.16f)
-                    isSelected -> StudioAzure.copy(alpha = 0.16f)
-                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                }
-            )
-            .border(
-                width = if (isSelected) 1.5.dp else 1.dp,
-                color = when {
-                    selIndex >= 0 && selectionOrder.size > 1 -> StudioPurple
-                    isSelected -> StudioAzure
-                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                },
-                shape = RoundedCornerShape(10.dp)
-            )
-            .pointerInput(layer.id) {
-                // Quick tap or 0.5s (500ms) long hold to enter multi-select mode without linear progress bar
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    var triggeredHold = false
-                    val holdJob = scope.launch {
-                        delay(500L)
-                        triggeredHold = true
-                        onHoldSelectMulti(layer.id)
-                    }
-                    val up = waitForUpOrCancellation()
-                    holdJob.cancel()
-                    if (up != null && !triggeredHold) {
-                        onSelectLayer(layer.id)
-                    }
-                }
-            }
-            .padding(horizontal = 6.dp, vertical = 6.dp)
-            .testTag("drawer_layer_row_${layer.id}")
+            .zIndex(if (isReordering || showActionPopup) 5f else 0f)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationY = (dragAccumY * 0.45f).coerceIn(-24f, 24f)
+                }
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    when {
+                        isMergeCheckMode && isMergeChecked -> Color(0xFF00A896).copy(alpha = 0.16f)
+                        isSelected -> StudioAzure.copy(alpha = 0.16f)
+                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                    }
+                )
+                .border(
+                    width = if (isSelected) 1.5.dp else 1.dp,
+                    color = when {
+                        isMergeCheckMode && isMergeChecked -> Color(0xFF00A896)
+                        isSelected -> StudioAzure
+                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    },
+                    shape = RoundedCornerShape(10.dp)
+                )
+                .clickable(onClick = onTapRow)
+                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .testTag("drawer_layer_row_${layer.id}")
         ) {
-            // Vertical Hand-Gesture Drag Grip to reorder layers smoothly without arrows
-            Box(
-                modifier = Modifier
-                    .size(width = 24.dp, height = 34.dp)
-                    .pointerInput(layer.id, dragStepPx) {
-                        detectVerticalDragGestures(
-                            onDragStart = {
-                                isReordering = true
-                                dragAccumY = 0f
-                            },
-                            onDragEnd = {
-                                isReordering = false
-                                dragAccumY = 0f
-                            },
-                            onDragCancel = {
-                                isReordering = false
-                                dragAccumY = 0f
-                            },
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                dragAccumY += dragAmount
-                                val now = System.currentTimeMillis()
-                                if (now - lastReorderTime >= 320L) {
-                                    // Top of drawer list is front (+1), dragging UP lifts layer forward
-                                    if (dragAccumY <= -dragStepPx) {
-                                        onMoveUp()
-                                        lastReorderTime = now
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (!isMergeCheckMode) {
+                    // Vertical drag grip to move layer up (in front) / down (behind)
+                    Box(
+                        modifier = Modifier
+                            .size(width = 24.dp, height = 34.dp)
+                            .pointerInput(layer.id, dragStepPx) {
+                                detectVerticalDragGestures(
+                                    onDragStart = {
+                                        isReordering = true
                                         dragAccumY = 0f
-                                    } else if (dragAccumY >= dragStepPx) {
-                                        onMoveDown()
-                                        lastReorderTime = now
+                                    },
+                                    onDragEnd = {
+                                        isReordering = false
                                         dragAccumY = 0f
+                                    },
+                                    onDragCancel = {
+                                        isReordering = false
+                                        dragAccumY = 0f
+                                    },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragAccumY += dragAmount
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastReorderTime >= 280L) {
+                                            // Top of drawer list is front (+1), dragging UP lifts layer forward
+                                            if (dragAccumY <= -dragStepPx) {
+                                                onMoveUp()
+                                                lastReorderTime = now
+                                                dragAccumY = 0f
+                                            } else if (dragAccumY >= dragStepPx) {
+                                                onMoveDown()
+                                                lastReorderTime = now
+                                                dragAccumY = 0f
+                                            }
+                                        }
                                     }
-                                }
+                                )
                             }
+                            .testTag("drawer_drag_handle_${layer.id}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DragIndicator,
+                            contentDescription = "Drag to Reorder",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    .testTag("drawer_drag_handle_${layer.id}"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DragIndicator,
-                    contentDescription = "Drag to Reorder",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+                }
 
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(MaterialTheme.colorScheme.surface),
-                contentAlignment = Alignment.Center
-            ) {
-                LayerMiniThumbnail(layer = layer, imageBitmaps = imageBitmaps)
-            }
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    LayerMiniThumbnail(layer = layer, imageBitmaps = imageBitmaps)
+                }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (selIndex >= 0 && selectionOrder.size > 1) "${selIndex + 1}. ${layer.name}" else layer.name,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (onToggleGroupExpand != null || onUngroup != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (onToggleGroupExpand != null) {
-                            Icon(
-                                imageVector = if ((layer as GroupLayer).isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = "Expand/Collapse",
-                                tint = StudioPurple,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable(onClick = onToggleGroupExpand)
-                            )
-                        }
-                        if (onUngroup != null) {
-                            Icon(
-                                imageVector = Icons.Rounded.LayersClear,
-                                contentDescription = "Ungroup",
-                                tint = StudioPurple,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clickable(onClick = onUngroup)
-                            )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = layer.name,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!isMergeCheckMode && (onToggleGroupExpand != null || onUngroup != null)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (onToggleGroupExpand != null) {
+                                Icon(
+                                    imageVector = if ((layer as GroupLayer).isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = "Expand/Collapse",
+                                    tint = StudioPurple,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable(onClick = onToggleGroupExpand)
+                                )
+                            }
+                            if (onUngroup != null) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LayersClear,
+                                    contentDescription = "Ungroup",
+                                    tint = StudioPurple,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clickable(onClick = onUngroup)
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            // Right-side Hide, Lock, and Delete controls inside the Layers drawer
-            IconButton(
-                onClick = { onToggleVisibility(layer.id) },
-                modifier = Modifier
-                    .size(28.dp)
-                    .testTag("drawer_hide_${layer.id}")
-            ) {
-                Icon(
-                    imageVector = if (layer.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                    contentDescription = "Hide",
-                    tint = if (!layer.visible) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            IconButton(
-                onClick = { onToggleLock(layer.id) },
-                modifier = Modifier
-                    .size(28.dp)
-                    .testTag("drawer_lock_${layer.id}")
-            ) {
-                Icon(
-                    imageVector = if (layer.locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                    contentDescription = "Lock",
-                    tint = if (layer.locked) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            IconButton(
-                onClick = { onDeleteLayer(layer.id) },
-                modifier = Modifier
-                    .size(28.dp)
-                    .testTag("drawer_delete_${layer.id}")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "Delete",
-                    tint = StudioCoral,
-                    modifier = Modifier.size(16.dp)
-                )
+                if (isMergeCheckMode) {
+                    // Selection checkbox with tick mark
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .size(24.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isMergeChecked) Color(0xFF00A896) else Color.Transparent)
+                            .border(
+                                width = 2.dp,
+                                color = if (isMergeChecked) Color(0xFF00A896) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(6.dp)
+                            )
+                            .testTag("drawer_merge_check_${layer.id}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isMergeChecked) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected for Merge",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                } else {
+                    // Default layer controls: Hide & Lock
+                    IconButton(
+                        onClick = { onToggleVisibility(layer.id) },
+                        modifier = Modifier
+                            .size(30.dp)
+                            .testTag("drawer_hide_${layer.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (layer.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                            contentDescription = "Hide",
+                            tint = if (!layer.visible) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { onToggleLock(layer.id) },
+                        modifier = Modifier
+                            .size(30.dp)
+                            .testTag("drawer_lock_${layer.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (layer.locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                            contentDescription = "Lock",
+                            tint = if (layer.locked) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
             }
         }
+
+        // Tap-to-open floating option menu to the left of the layer card
+        if (showActionPopup) {
+            val popupOffsetX = with(density) { -182.dp.roundToPx() }
+            Popup(
+                alignment = Alignment.CenterStart,
+                offset = IntOffset(popupOffsetX, 0),
+                onDismissRequest = onDismissActionPopup,
+                properties = PopupProperties(focusable = true)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF151922),
+                    shadowElevation = 10.dp,
+                    modifier = Modifier
+                        .width(172.dp)
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+                        .testTag("drawer_layer_options_popup_${layer.id}")
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                        DrawerPopupActionItem(
+                            icon = Icons.Rounded.ContentCopy,
+                            label = "Duplicate",
+                            tint = Color.White,
+                            testTag = "drawer_popup_duplicate_${layer.id}",
+                            onClick = onDuplicateLayer
+                        )
+                        DrawerPopupActionItem(
+                            icon = Icons.Rounded.SwapHoriz,
+                            label = "Flip Horizontal",
+                            tint = Color.White,
+                            testTag = "drawer_popup_flip_h_${layer.id}",
+                            onClick = onFlipHorizontal
+                        )
+                        DrawerPopupActionItem(
+                            icon = Icons.Rounded.SwapVert,
+                            label = "Flip Vertical",
+                            tint = Color.White,
+                            testTag = "drawer_popup_flip_v_${layer.id}",
+                            onClick = onFlipVertical
+                        )
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.1f),
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        )
+                        DrawerPopupActionItem(
+                            icon = Icons.Rounded.DeleteOutline,
+                            label = "Delete",
+                            tint = StudioCoral,
+                            testTag = "drawer_popup_delete_${layer.id}",
+                            onClick = onDeleteLayer
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerPopupActionItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = tint,
+            maxLines = 1
+        )
     }
 }
 
@@ -2584,9 +2866,9 @@ fun PositionToolPanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -2658,11 +2940,11 @@ private fun PositionAlignCircleButton(
         tonalElevation = 1.dp,
         shadowElevation = 1.dp,
         modifier = Modifier
-            .size(56.dp)
+            .size(54.dp)
             .clip(CircleShape)
             .border(
                 width = 1.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
                 shape = CircleShape
             )
             .clickable(enabled = enabled, onClick = onClick)
