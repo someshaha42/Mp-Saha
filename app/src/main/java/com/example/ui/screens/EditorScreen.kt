@@ -41,9 +41,12 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.automirrored.rounded.Undo
@@ -51,11 +54,13 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FontDownload
+import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatLineSpacing
 import androidx.compose.material.icons.rounded.Image
@@ -84,16 +89,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -117,6 +119,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -129,15 +132,19 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.compat.rememberDeviceEnvironment
 import com.example.model.GroupLayer
 import com.example.model.ImageLayer
+import com.example.model.TextAlignOption
 import com.example.model.TextLayer
 import com.example.ui.ExportFeedbackState
 import com.example.ui.EyedropperTarget
@@ -746,59 +753,7 @@ fun EditorScreen(
                         )
                     }
 
-                    // Minimal Inline Text Input Bar (opens ONLY on double-tap of text or Text+, keeps bottom tabs visible)
-                    if (isInlineTextEditing) {
-                        LaunchedEffect(Unit) {
-                            focusRequester.requestFocus()
-                            keyboardController?.show()
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 3.dp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                                    shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
-                                )
-                                .pointerInput(Unit) { detectTapGestures { } }
-                                .testTag("inline_text_editor_bar")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = selectedTextLayer?.text ?: draftText,
-                                    onValueChange = { viewModel.updateSelectedTextTransient(it) },
-                                    placeholder = { Text("Enter text...") },
-                                    maxLines = 3,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .focusRequester(focusRequester)
-                                        .testTag("text_layer_editor_input")
-                                )
-                                FilledIconButton(
-                                    onClick = {
-                                        viewModel.confirmTextBox()
-                                        focusManager.clearFocus()
-                                        keyboardController?.hide()
-                                    },
-                                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = StudioEmerald),
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("text_confirm_button")
-                                ) {
-                                    Icon(Icons.Rounded.Check, contentDescription = "Confirm Text", tint = Color.White)
-                                }
-                            }
-                        }
-                    }
+                    // Full-screen text input overlay is rendered at root level when isInlineTextEditing is true
 
                     // Docked Non-Floating Tool Option Panel (top capped below canvas, scrollable top-to-bottom inside)
                     if (activeToolDrawer != ToolDrawerTab.NONE && activeToolDrawer != ToolDrawerTab.TEXT) {
@@ -1590,6 +1545,40 @@ fun EditorScreen(
                 onDone = { crop, shape -> viewModel.commitCurrentPendingCrop(crop, shape) }
             )
         }
+
+        if (isInlineTextEditing) {
+            val activeText = selectedTextLayer?.text ?: draftText
+            val activeAlign = selectedTextLayer?.align ?: draftTextStyle.align
+            val initialSnapshot = remember(selectedTextLayer?.id) { activeText to activeAlign }
+            FullScreenTextInputOverlay(
+                text = activeText,
+                align = activeAlign,
+                focusRequester = focusRequester,
+                onTextChange = { viewModel.updateSelectedTextTransient(it) },
+                onToggleAlign = {
+                    val nextAlign = when (activeAlign) {
+                        TextAlignOption.CENTER -> TextAlignOption.LEFT
+                        TextAlignOption.LEFT -> TextAlignOption.RIGHT
+                        TextAlignOption.RIGHT -> TextAlignOption.CENTER
+                    }
+                    viewModel.updateSelectedTextLayerTransient { it.copy(align = nextAlign) }
+                },
+                onCancel = {
+                    if (selectedTextLayer != null) {
+                        viewModel.updateSelectedTextTransient(initialSnapshot.first)
+                        viewModel.updateSelectedTextLayerTransient { it.copy(align = initialSnapshot.second) }
+                    }
+                    viewModel.cancelInlineTextEditing()
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                },
+                onConfirm = {
+                    viewModel.confirmTextBox()
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
+            )
+        }
     }
 }
 
@@ -2187,3 +2176,145 @@ private fun BottomToolItem(
         )
     }
 }
+
+@Composable
+private fun FullScreenTextInputOverlay(
+    text: String,
+    align: TextAlignOption,
+    focusRequester: FocusRequester,
+    onTextChange: (String) -> Unit,
+    onToggleAlign: () -> Unit,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
+
+    val composeTextAlign = when (align) {
+        TextAlignOption.LEFT -> TextAlign.Start
+        TextAlignOption.CENTER -> TextAlign.Center
+        TextAlignOption.RIGHT -> TextAlign.End
+    }
+    val alignIcon = when (align) {
+        TextAlignOption.LEFT -> Icons.AutoMirrored.Rounded.FormatAlignLeft
+        TextAlignOption.CENTER -> Icons.Rounded.FormatAlignCenter
+        TextAlignOption.RIGHT -> Icons.AutoMirrored.Rounded.FormatAlignRight
+    }
+    val boxAlignment = when (align) {
+        TextAlignOption.LEFT -> Alignment.CenterStart
+        TextAlignOption.CENTER -> Alignment.Center
+        TextAlignOption.RIGHT -> Alignment.CenterEnd
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.78f))
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    focusRequester.requestFocus()
+                    keyboardController?.show()
+                }
+            }
+            .testTag("inline_text_editor_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onCancel,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("text_cancel_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Cancel Text",
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onToggleAlign,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("text_align_toggle_button")
+            ) {
+                Icon(
+                    imageVector = alignIcon,
+                    contentDescription = "Toggle Text Alignment",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onConfirm,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("text_confirm_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Confirm Text",
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            BasicTextField(
+                value = text,
+                onValueChange = onTextChange,
+                textStyle = TextStyle(
+                    color = Color.White,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = composeTextAlign
+                ),
+                cursorBrush = SolidColor(Color.White),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .testTag("text_layer_editor_input"),
+                decorationBox = { innerTextField ->
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = boxAlignment
+                    ) {
+                        if (text.isEmpty()) {
+                            Text(
+                                text = "Type text...",
+                                color = Color.White.copy(alpha = 0.42f),
+                                fontSize = 28.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = composeTextAlign,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        innerTextField()
+                    }
+                }
+            )
+        }
+    }
+}
+
