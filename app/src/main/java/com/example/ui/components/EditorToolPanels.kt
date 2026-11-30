@@ -2730,41 +2730,6 @@ fun SpacingToolPanel(
 }
 
 @Composable
-fun LineSpacingToolPanel(
-    selectedTextLayer: TextLayer?,
-    draftStyle: TextLayer,
-    onUpdateTextLayer: ((TextLayer) -> TextLayer) -> Unit,
-    onUpdateTextLayerTransient: ((TextLayer) -> TextLayer) -> Unit,
-    onEndTransaction: () -> Unit
-) {
-    val activeStyle = selectedTextLayer ?: draftStyle
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text("Line Spacing (Height)", style = MaterialTheme.typography.bodySmall)
-            Text(String.format(java.util.Locale.US, "%.2f", activeStyle.lineSpacingMultiplier), style = MaterialTheme.typography.bodySmall)
-        }
-        Slider(
-            value = activeStyle.lineSpacingMultiplier.coerceIn(0.95f, 3.0f),
-            onValueChange = { newVal ->
-                onUpdateTextLayerTransient { it.copy(lineSpacingMultiplier = newVal) }
-            },
-            onValueChangeFinished = onEndTransaction,
-            valueRange = 0.95f..3.0f,
-            modifier = Modifier.testTag("line_spacing_slider")
-        )
-    }
-}
-
-@Composable
 fun RotateTransformPanel(
     selectedLayer: EditorLayer?,
     onRotateBy: (Float) -> Unit,

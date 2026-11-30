@@ -62,7 +62,6 @@ import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.FormatBold
-import androidx.compose.material.icons.rounded.FormatLineSpacing
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
@@ -79,7 +78,6 @@ import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Transform
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Button
@@ -156,7 +154,6 @@ import com.example.ui.components.ColorPalettePickerDialog
 import com.example.ui.components.ColorToolPanel
 import com.example.ui.components.CornerPinToolPanel
 import com.example.ui.components.CropToolPanel
-import com.example.ui.components.DockedThreeDControllerPanel
 import com.example.ui.components.DrawerDragCloseHandle
 import com.example.ui.components.EditorCanvasViewport
 import com.example.ui.components.EmojiSettingsPanel
@@ -166,7 +163,6 @@ import com.example.ui.components.FontBrowserToolPanel
 import com.example.ui.components.FormatToolPanel
 import com.example.ui.components.HorizontalLayerStrip
 import com.example.ui.components.LayersSideDrawer
-import com.example.ui.components.LineSpacingToolPanel
 import com.example.ui.components.MyProjectsSideDrawer
 import com.example.ui.components.OutlineToolPanel
 import com.example.ui.components.PendingPhotoCropOverlay
@@ -453,7 +449,7 @@ fun EditorScreen(
 
                     HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
 
-                    // Row 2: Corner Pin | 3D | Crop
+                    // Row 2: Corner Pin | Crop
                     val hasSelection = selectedLayer != null
                     val topControls = listOf(
                         TopBarControlSpec.Action(
@@ -465,16 +461,6 @@ fun EditorScreen(
                             highlightColor = StudioAmber,
                             tag = "top_tool_corner_pin",
                             onClick = { viewModel.openToolDrawer(ToolDrawerTab.CORNER_PIN) }
-                        ),
-                        TopBarControlSpec.Action(
-                            id = "top_3d",
-                            icon = Icons.Rounded.ViewInAr,
-                            label = "3D",
-                            enabled = hasSelection,
-                            highlighted = activeToolDrawer == ToolDrawerTab.THREE_D,
-                            highlightColor = StudioAmber,
-                            tag = "top_tool_3d",
-                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.THREE_D) }
                         ),
                         TopBarControlSpec.Action(
                             id = "top_crop",
@@ -759,28 +745,11 @@ fun EditorScreen(
                     // Full-screen text input overlay is rendered at root level when isInlineTextEditing is true
 
                     // Docked Non-Floating Tool Option Panel (top capped below canvas, scrollable top-to-bottom inside)
-                    if (activeToolDrawer != ToolDrawerTab.NONE && activeToolDrawer != ToolDrawerTab.TEXT) {
-                        if (activeToolDrawer == ToolDrawerTab.THREE_D) {
-                            if (selectedLayer != null) {
-                                DockedThreeDControllerPanel(
-                                    selectedLayer = selectedLayer,
-                                    canUndo = canUndo,
-                                    canRedo = canRedo,
-                                    onUndo = { viewModel.undo() },
-                                    onRedo = { viewModel.redo() },
-                                    onMoveXY = { dxNorm, dyNorm -> viewModel.moveSelectedLayerXYTransient(dxNorm, dyNorm) },
-                                    onUpdate3D = { transform -> viewModel.updateSelectedLayer3DTransient(transform) },
-                                    onSetRotationZ = { deg -> viewModel.setSelectedLayerRotation(deg) },
-                                    onScale3D = { sc, sx, sy -> viewModel.scaleSelectedLayer3DTransient(sc, sx, sy) },
-                                    onResetMode = { modeIdx -> viewModel.resetSelectedLayer3DMode(modeIdx) },
-                                    onCenterLayer = { viewModel.centerSelectedLayer() },
-                                    onResetAll = { viewModel.resetAllSelectedLayer3D() },
-                                    onEndTransaction = { viewModel.endTransformTransaction() },
-                                    onCloseDrawer = { viewModel.closeToolDrawer() },
-                                    panelHeight = dockedPanelHeight
-                                )
-                            }
-                        } else {
+                    if (activeToolDrawer != ToolDrawerTab.NONE &&
+                        activeToolDrawer != ToolDrawerTab.TEXT &&
+                        activeToolDrawer != ToolDrawerTab.THREE_D &&
+                        activeToolDrawer != ToolDrawerTab.LINE_SPACING
+                    ) {
                             val dockedShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
                             val closeThresholdPx = with(density) { 26.dp.toPx() }
                             var drawerDragOffsetY by remember(activeToolDrawer) { mutableFloatStateOf(0f) }
@@ -913,15 +882,6 @@ fun EditorScreen(
                                                 onEndTransaction = { viewModel.endTransformTransaction() }
                                             )
                                         }
-                                        ToolDrawerTab.LINE_SPACING -> {
-                                            LineSpacingToolPanel(
-                                                selectedTextLayer = selectedTextLayer,
-                                                draftStyle = draftTextStyle,
-                                                onUpdateTextLayer = { viewModel.updateSelectedTextLayer(it) },
-                                                onUpdateTextLayerTransient = { viewModel.updateSelectedTextLayerTransient(it) },
-                                                onEndTransaction = { viewModel.endTransformTransaction() }
-                                            )
-                                        }
                                         ToolDrawerTab.POSITION -> {
                                             PositionToolPanel(
                                                 selectedLayer = selectedLayer,
@@ -989,8 +949,7 @@ fun EditorScreen(
                                                 onEndTransaction = { viewModel.endTransformTransaction() }
                                             )
                                         }
-                                        ToolDrawerTab.THREE_D, ToolDrawerTab.NONE -> Unit
-                                    }
+                                        ToolDrawerTab.LINE_SPACING, ToolDrawerTab.THREE_D, ToolDrawerTab.NONE -> Unit
                                     }
                                 }
                             }
@@ -1054,22 +1013,6 @@ fun EditorScreen(
                                             selected = activeToolDrawer == ToolDrawerTab.SPACING,
                                             tag = "bottom_tool_spacing",
                                             onClick = { viewModel.openToolDrawer(ToolDrawerTab.SPACING) }
-                                        ),
-                                        DockToolSpec(
-                                            id = "dock_line_spacing",
-                                            icon = Icons.Rounded.FormatLineSpacing,
-                                            label = "Line Space",
-                                            selected = activeToolDrawer == ToolDrawerTab.LINE_SPACING,
-                                            tag = "bottom_tool_line_spacing",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.LINE_SPACING) }
-                                        ),
-                                        DockToolSpec(
-                                            id = "dock_position",
-                                            icon = Icons.Rounded.OpenWith,
-                                            label = "Position",
-                                            selected = activeToolDrawer == ToolDrawerTab.POSITION,
-                                            tag = "bottom_tool_position",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.POSITION) }
                                         )
                                     )
                                     isPhotoSelected -> listOf(
@@ -1779,7 +1722,6 @@ private fun EditorSettingsSheetContent(
 private fun tabLabelForId(tabId: String): String = when (tabId) {
     "top_delete" -> "Delete"
     "top_corner_pin" -> "Corner Pin"
-    "top_3d" -> "3D"
     "top_filter" -> "Filter"
     "top_crop" -> "Crop"
     "top_lock_s" -> "Stretch (S)"

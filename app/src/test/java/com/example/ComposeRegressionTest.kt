@@ -1290,6 +1290,40 @@ class ComposeRegressionTest {
         assertEquals("Two-finger pinch must NOT pan X", xBeforePinch, afterPinch.offsetXNorm, 0.0001f)
         assertEquals("Two-finger pinch must NOT pan Y", yBeforePinch, afterPinch.offsetYNorm, 0.0001f)
     }
+
+    @Test
+    fun threeDTabRemovedAndTextOptionsExcludeLineAndPosition() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        vm.addTextLayer("TEXT OPT CHECK")
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 3D tab & 3D panel are completely removed
+        composeRule.onNodeWithTag("top_tool_corner_pin").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_tool_crop").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_tool_3d").assertDoesNotExist()
+        composeRule.onNodeWithTag("three_d_floating_panel").assertDoesNotExist()
+
+        // Text options keep Font/Color/Format/Outline/Spacing and remove Line Space & Position
+        composeRule.onNodeWithTag("bottom_tool_font").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_color").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_format").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_spacing").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_line_spacing").assertDoesNotExist()
+        composeRule.onNodeWithTag("bottom_tool_position").assertDoesNotExist()
+    }
 }
 
 
