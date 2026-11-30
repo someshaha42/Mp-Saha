@@ -447,14 +447,14 @@ class FontRenderEngine(private val context: Context) {
         val accent = layer.accent
         val accentH = when (accent.mode) {
             LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> accent.outlineWidth.coerceAtLeast(0f) * scaleRatio * 2f
-            LayerAccentMode.BACKGROUND -> (accent.bgPadding + accent.bgCornerRadius * 0.16f).coerceIn(0f, 260f) * scaleRatio * 2f
+            LayerAccentMode.BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
             LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
             LayerAccentMode.SHADOW -> accent.shadowDistance * scaleRatio + accent.shadowBlur * scaleRatio
             LayerAccentMode.NONE -> 0f
         }
         val accentV = when (accent.mode) {
             LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> accent.outlineWidth.coerceAtLeast(0f) * scaleRatio * 2f
-            LayerAccentMode.BACKGROUND -> (accent.bgPadding + accent.bgCornerRadius * 0.16f).coerceIn(0f, 260f) * scaleRatio * 1.1f
+            LayerAccentMode.BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 1.1f
             LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
             LayerAccentMode.SHADOW -> accent.shadowDistance * scaleRatio + accent.shadowBlur * scaleRatio
             LayerAccentMode.NONE -> 0f
@@ -713,7 +713,7 @@ class FontRenderEngine(private val context: Context) {
                 }
                 LayerAccentMode.BACKGROUND -> {
                     val cornerPx = (accent.bgCornerRadius * scaleRatio).coerceAtLeast(0f)
-                    val basePad = (accent.bgPadding + accent.bgCornerRadius * 0.16f).coerceIn(-36f, 260f)
+                    val basePad = accent.bgPadding.coerceIn(0f, 260f)
                     val padPx = basePad * scaleRatio
                     var left = metrics.minInkLeft - padPx
                     var top = metrics.minInkTop - padPx * 0.55f

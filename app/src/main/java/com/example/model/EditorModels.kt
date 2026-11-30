@@ -452,7 +452,7 @@ data class BackgroundConfig(
     val gradientStartArgb: Long = 0xFFFFFFFF,
     val gradientEndArgb: Long = 0xFF000000,
     val gradientAngleDeg: Float = 0f,
-    val checkerboardPreviewEnabled: Boolean = true,
+    val checkerboardPreviewEnabled: Boolean = false,
     val checkerboardOpacity: Float = 1f
 )
 

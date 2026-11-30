@@ -1312,10 +1312,22 @@ class ComposeRegressionTest {
         assertEquals(0, composeRule.onAllNodesWithText("Left Padding").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText("Right Padding").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText("Opacity").fetchSemanticsNodes().size)
+        // Both Radius and Size start displaying "0"
+        assertTrue(composeRule.onAllNodesWithText("0").fetchSemanticsNodes().size >= 2)
         // Only ONE Reset button (strictly beside Size)
         assertEquals(1, composeRule.onAllNodesWithText("Reset").fetchSemanticsNodes().size)
 
-        // Adjusting Background Size larger & smaller works and Reset restores default 14f
+        // Swiping Background Size leftward cannot shrink below default 14f
+        composeRule.onNodeWithTag("outline_bg_size_slider").performTouchInput {
+            down(centerLeft)
+            moveBy(Offset(-80f, 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        val minBg = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertEquals(14f, minBg.accent.bgPadding, 0.001f)
+
+        // Adjusting Background Size larger works and Reset restores 0 (14f)
         composeRule.onNodeWithTag("outline_bg_size_slider").performTouchInput {
             down(center)
             moveBy(Offset(90f, 0f))
@@ -1330,7 +1342,7 @@ class ComposeRegressionTest {
         val resetBg = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
         assertEquals(14f, resetBg.accent.bgPadding, 0.001f)
 
-        // Adjusting Radius preserves Size (does not wipe bgPadding to 0)
+        // Adjusting Radius preserves Size (does not wipe or increase bgPadding)
         composeRule.onNodeWithTag("outline_bg_radius_slider").performScrollTo().performTouchInput {
             down(center)
             moveBy(Offset(50f, 0f))
@@ -1338,7 +1350,12 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
         val afterRadiusBg = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertTrue("Radius slider must update bgCornerRadius", afterRadiusBg.accent.bgCornerRadius > 5f)
         assertEquals(14f, afterRadiusBg.accent.bgPadding, 0.001f)
+
+        // Ensure checkerboard grid is never rendered on Editor canvas
+        assertFalse(vm.document.value.background.checkerboardPreviewEnabled)
+        composeRule.onNodeWithTag("editor_checkerboard_canvas").assertDoesNotExist()
 
         composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performTouchInput { swipeDown() }
         composeRule.waitForIdle()

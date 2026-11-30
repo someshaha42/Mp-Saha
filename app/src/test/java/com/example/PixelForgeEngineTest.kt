@@ -25,6 +25,8 @@ import com.example.model.ImageCropRect
 import com.example.model.ImageCropShape
 import com.example.model.ImageLayer
 import com.example.model.Layer3DTransform
+import com.example.model.LayerAccentMode
+import com.example.model.LayerAccentStyle
 import com.example.model.LayerBlendMode
 import com.example.model.LayerEffectStyle
 import com.example.model.ProjectDocument
@@ -1688,6 +1690,161 @@ class PixelForgeEngineTest {
             assertTrue(galleryFile.delete())
             assertTrue("App private copy must survive deletion of gallery source", File(imported.uriString).exists())
             File(imported.uriString).delete()
+        }
+    }
+
+    @Test
+    fun outlineBackgroundRadiusLeavesRenderedBoxSizeUnchanged() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+
+            val baseText = TextLayer(
+                text = "Ok",
+                fontId = repo.selectedFontId.value,
+                fontSizeSp = 38f,
+                accent = LayerAccentStyle(
+                    mode = LayerAccentMode.BACKGROUND,
+                    bgCornerRadius = 0f,
+                    bgPadding = 14f
+                )
+            )
+            val roundedText = baseText.copy(
+                accent = baseText.accent.copy(bgCornerRadius = 64f)
+            )
+
+            val baseBounds = renderEngine.measureTextLayerBounds(baseText, 76f, 600f)
+            val roundedBounds = renderEngine.measureTextLayerBounds(roundedText, 76f, 600f)
+
+            assertEquals(baseBounds.widthPx, roundedBounds.widthPx, 0.001f)
+            assertEquals(baseBounds.heightPx, roundedBounds.heightPx, 0.001f)
+            assertEquals(14f, roundedText.accent.bgPadding, 0.001f)
+        }
+    }
+
+    @Test
+    fun canvasWallBoundaryProtectionStopsObjectsFlushAtWallsAndCorners() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        vm.updateCanvasViewportSize(400f, 800f)
+
+        val textId = vm.addTextLayer("Ok")!!
+        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        val initialText = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        val measured = vm.fontRenderEngine.measureTextLayerBounds(
+            layer = initialText,
+            effectiveFontSizePx = initialText.fontSizeSp * density,
+            maxWidthPx = 400f * 0.92f
+        )
+        val boxW = measured.widthPx.coerceAtLeast(24f)
+        val boxH = measured.heightPx.coerceAtLeast(24f)
+
+        // Drag far beyond top-right corner
+        vm.transformLayerTransient(textId, deltaXNorm = 2.0f, deltaYNorm = -2.0f, scaleFactor = 1f, rotationDelta = 0f)
+        vm.endTransformTransaction()
+        val topRight = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        val rightEdge = 200f + topRight.offsetXNorm * 400f + boxW * 0.5f
+        val topEdge = 400f + topRight.offsetYNorm * 800f - boxH * 0.5f
+        assertEquals("Right edge must stop flush at canvas right wall", 400f, rightEdge, 0.5f)
+        assertEquals("Top edge must stop flush at canvas top wall", 0f, topEdge, 0.5f)
+
+        // Nudge far beyond bottom-left corner
+        vm.moveSelectedLayerXYTransient(deltaXNorm = -3.0f, deltaYNorm = 3.0f)
+        vm.endTransformTransaction()
+        val bottomLeft = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        val leftEdge = 200f + bottomLeft.offsetXNorm * 400f - boxW * 0.5f
+        val bottomEdge = 400f + bottomLeft.offsetYNorm * 800f + boxH * 0.5f
+        assertEquals("Left edge must stop flush at canvas left wall", 0f, leftEdge, 0.5f)
+        assertEquals("Bottom edge must stop flush at canvas bottom wall", 800f, bottomEdge, 0.5f)
+
+        // Square photo layer also stops strictly at canvas walls
+        val imgFile = File(context.cacheDir, "wall_test_img_${System.nanoTime()}.png")
+        android.graphics.Bitmap.createBitmap(100, 100, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
+            bmp.eraseColor(Color.RED)
+            FileOutputStream(imgFile).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+        val imgLayer = ImageLayer(
+            uriString = imgFile.absolutePath,
+            originalWidth = 100,
+            originalHeight = 100,
+            scale = 0.5f
+        )
+        runBlocking {
+            val boxWImg = 400f * 0.85f * 0.5f // 170f
+            val docWithImg = vm.document.value.copy(
+                layers = listOf(imgLayer),
+                selectedLayerId = imgLayer.id,
+                selectionOrder = listOf(imgLayer.id)
+            )
+            // Persist & reopen via repository to test wall protection on ImageLayer
+            val db = ProjectDatabase.getInstance(context)
+            val repo = ProjectRepository(context, db.projectDao())
+            repo.saveDocument(docWithImg, null)
+            assertTrue(vm.openProjectFromHistory(docWithImg.id))
+
+            vm.transformLayerTransient(imgLayer.id, deltaXNorm = 1.5f, deltaYNorm = 1.5f, scaleFactor = 1f, rotationDelta = 0f)
+            vm.endTransformTransaction()
+            val clampedImg = StudioViewModel.findLayerRecursive(vm.document.value.layers, imgLayer.id) as ImageLayer
+            val imgRight = 200f + clampedImg.offsetXNorm * 400f + boxWImg * 0.5f
+            val imgBottom = 400f + clampedImg.offsetYNorm * 800f + boxWImg * 0.5f
+            assertEquals("Image right edge must stop at right wall", 400f, imgRight, 0.5f)
+            assertEquals("Image bottom edge must stop at bottom wall", 800f, imgBottom, 0.5f)
+            repo.deleteProject(docWithImg.id)
+        }
+        imgFile.delete()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun reopeningRecentProjectAfterExportRestoresUncroppedDocumentWithoutCheckerboard() {
+        runBlocking {
+            val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+            vm.createNewProject()
+            vm.updateCanvasViewportSize(400f, 800f)
+            val textId = vm.addTextLayer("Ok")!!
+            vm.updateSelectedLayerEffectStyle({
+                it.copy(
+                    accent = LayerAccentStyle(
+                        mode = LayerAccentMode.BACKGROUND,
+                        bgCornerRadius = 12f,
+                        bgPadding = 24f
+                    )
+                )
+            }, transient = false)
+            vm.moveSelectedLayerXYTransient(0.15f, -0.20f)
+            vm.endTransformTransaction()
+
+            val originalDoc = vm.document.value
+            val projectId = originalDoc.id
+
+            // Simulate export (5K auto-crop) + back save to history
+            val exported = vm.mediaManager.exportAutoCroppedImageToAppAndGallery(
+                document = originalDoc,
+                fontRenderEngine = vm.fontRenderEngine,
+                format = ExportImageFormat.PNG,
+                viewportAspectRatio = 0.5f,
+                targetLongEdge = 1024
+            )
+            assertTrue(exported.isSuccess)
+            exported.getOrThrow().file.delete()
+
+            // Even if legacy Room entry had checkerboardPreviewEnabled = true, reopening disables grid & preserves exact layers
+            val legacyDoc = originalDoc.copy(
+                background = originalDoc.background.copy(checkerboardPreviewEnabled = true)
+            )
+            vm.projectRepository.saveDocument(legacyDoc, null)
+
+            assertTrue(vm.openProjectFromHistory(projectId))
+            val reopened = vm.document.value
+            assertFalse("Reopened project must never enable checkerboard grid", reopened.background.checkerboardPreviewEnabled)
+            val reopenedLayer = StudioViewModel.findLayerRecursive(reopened.layers, textId) as TextLayer
+            assertEquals("Ok", reopenedLayer.text)
+            assertEquals(0.15f, reopenedLayer.offsetXNorm, 0.001f)
+            assertEquals(-0.20f, reopenedLayer.offsetYNorm, 0.001f)
+            assertEquals(24f, reopenedLayer.accent.bgPadding, 0.001f)
+            vm.projectRepository.deleteProject(projectId)
         }
     }
 }

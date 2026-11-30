@@ -100,8 +100,6 @@ import com.example.model.ProjectDocument
 import com.example.model.TextLayer
 import com.example.ui.StudioViewModel
 import com.example.ui.TransformLockState
-import com.example.ui.theme.CheckerDark1
-import com.example.ui.theme.CheckerDark2
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioCoral
@@ -506,27 +504,10 @@ fun EditorCanvasViewport(
                     } else Modifier
                 )
         ) {
-            // 1. Creator View Mask Background OR Non-exportable Dark Checkerboard Transparency Preview
+            // 1. Creator View Mask Background (transparent otherwise, showing clean theme surface without grid lines)
             if (isCreatorViewActive && !isPreviewMirror) {
                 Canvas(modifier = Modifier.fillMaxSize().testTag("creator_view_mask_canvas")) {
                     drawRect(color = Color(creatorViewMaskColorArgb.toInt()))
-                }
-            } else if (document.background.checkerboardPreviewEnabled) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cell = 12.dp.toPx()
-                    val cols = (size.width / cell).toInt() + 1
-                    val rows = (size.height / cell).toInt() + 1
-                    val alpha = document.background.checkerboardOpacity.coerceIn(0f, 1f)
-                    for (r in 0..rows) {
-                        for (c in 0..cols) {
-                            val col = if ((r + c) % 2 == 0) CheckerDark1 else CheckerDark2
-                            drawRect(
-                                color = col.copy(alpha = alpha),
-                                topLeft = Offset(c * cell, r * cell),
-                                size = Size(cell, cell)
-                            )
-                        }
-                    }
                 }
             }
 
@@ -1691,7 +1672,7 @@ private fun RenderCanvasLayerNode(
                                 com.example.model.LayerAccentMode.OUTLINE,
                                 com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
                                 com.example.model.LayerAccentMode.BACKGROUND,
-                                com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> (layer.accent.bgPadding.coerceAtLeast(0f) + layer.accent.bgCornerRadius * 0.16f) * 1.7f + 10f
+                                com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
                                 com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowDistance + layer.accent.shadowBlur * 1.5f + 8f
                                 com.example.model.LayerAccentMode.NONE -> 0f
                             }
@@ -2538,7 +2519,7 @@ private fun renderGroupChildToAndroidCanvas(
                         com.example.model.LayerAccentMode.OUTLINE,
                         com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
                         com.example.model.LayerAccentMode.BACKGROUND,
-                        com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> (layer.accent.bgPadding.coerceAtLeast(0f) + layer.accent.bgCornerRadius * 0.16f) * 1.7f + 10f
+                        com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
                         com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowDistance + layer.accent.shadowBlur * 1.5f + 8f
                         com.example.model.LayerAccentMode.NONE -> 0f
                     }

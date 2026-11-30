@@ -184,7 +184,7 @@ object LayerEffectsHelper {
         } else 0f
         val accentBgPadPx = if (hasAccent && (accent.mode == LayerAccentMode.BACKGROUND || accent.mode == LayerAccentMode.REVERSE_BACKGROUND)) {
             if (accent.mode == LayerAccentMode.BACKGROUND) {
-                ((accent.bgPadding + accent.bgCornerRadius * 0.16f) * effectScale).coerceIn(-36f * effectScale, 280f)
+                (accent.bgPadding * effectScale).coerceIn(0f, 280f)
             } else {
                 (accent.bgPadding * effectScale).coerceIn(2f, 240f)
             }

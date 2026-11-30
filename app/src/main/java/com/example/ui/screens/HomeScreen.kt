@@ -77,8 +77,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.compat.rememberDeviceEnvironment
 import com.example.data.ProjectEntity
-import com.example.ui.theme.CheckerDark1
-import com.example.ui.theme.CheckerDark2
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioCoral
 import com.example.ui.theme.StudioEmerald
@@ -459,23 +457,10 @@ private fun HistoryProjectCard(
                     modifier = Modifier
                         .size(66.dp)
                         .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
                         .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val cell = 8.dp.toPx()
-                        val cols = (size.width / cell).toInt() + 1
-                        val rows = (size.height / cell).toInt() + 1
-                        for (r in 0..rows) {
-                            for (c in 0..cols) {
-                                drawRect(
-                                    color = if ((r + c) % 2 == 0) CheckerDark1 else CheckerDark2,
-                                    topLeft = Offset(c * cell, r * cell),
-                                    size = Size(cell, cell)
-                                )
-                            }
-                        }
-                    }
                     if (thumbBitmap != null) {
                         Image(
                             bitmap = thumbBitmap,

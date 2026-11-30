@@ -67,8 +67,9 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 private const val DEFAULT_OUTLINE_BG_SIZE = 14f
-private const val MIN_OUTLINE_BG_SIZE = -16f
-private const val MAX_OUTLINE_BG_SIZE = 140f
+private const val MIN_OUTLINE_BG_SIZE = 14f
+private const val MAX_OUTLINE_BG_SIZE = 154f
+private const val MAX_OUTLINE_BG_EXTRA_SIZE = 140f
 
 private val OUTLINE_TAB_MODES = listOf(
     LayerAccentMode.OUTLINE,
@@ -227,6 +228,7 @@ fun OutlineToolPanel(
                                         accent = prev.accent.copy(
                                             mode = LayerAccentMode.BACKGROUND,
                                             bgCornerRadius = r.coerceAtLeast(0f),
+                                            bgPadding = prev.accent.bgPadding.coerceIn(MIN_OUTLINE_BG_SIZE, MAX_OUTLINE_BG_SIZE),
                                             bgPaddingLeft = null,
                                             bgPaddingRight = null,
                                             bgPaddingTop = null,
@@ -245,7 +247,7 @@ fun OutlineToolPanel(
                                     prev.copy(
                                         accent = prev.accent.copy(
                                             mode = LayerAccentMode.BACKGROUND,
-                                            bgPadding = nextSize,
+                                            bgPadding = nextSize.coerceIn(MIN_OUTLINE_BG_SIZE, MAX_OUTLINE_BG_SIZE),
                                             bgPaddingLeft = null,
                                             bgPaddingRight = null,
                                             bgPaddingTop = null,
@@ -339,8 +341,8 @@ private fun BackgroundSizeSliderRow(
     onReset: () -> Unit,
     onCommit: () -> Unit
 ) {
-    val clampedVal = value.coerceIn(MIN_OUTLINE_BG_SIZE, MAX_OUTLINE_BG_SIZE)
-    val isAtDefault = abs(clampedVal - DEFAULT_OUTLINE_BG_SIZE) < 0.5f
+    val clampedExtra = (value - DEFAULT_OUTLINE_BG_SIZE).coerceIn(0f, MAX_OUTLINE_BG_EXTRA_SIZE)
+    val isAtDefault = clampedExtra < 0.5f
 
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
@@ -358,7 +360,7 @@ private fun BackgroundSizeSliderRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = if (isAtDefault) "Default (${DEFAULT_OUTLINE_BG_SIZE.roundToInt()})" else "${clampedVal.roundToInt()}",
+                    text = "${clampedExtra.roundToInt()}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -380,17 +382,14 @@ private fun BackgroundSizeSliderRow(
             }
         }
         Slider(
-            value = clampedVal,
-            onValueChange = { raw ->
-                val snapped = if (abs(raw - DEFAULT_OUTLINE_BG_SIZE) < 1.8f) {
-                    DEFAULT_OUTLINE_BG_SIZE
-                } else {
-                    raw.coerceIn(MIN_OUTLINE_BG_SIZE, MAX_OUTLINE_BG_SIZE)
-                }
-                onValueChange(snapped)
+            value = clampedExtra,
+            onValueChange = { extra ->
+                val clamped = extra.coerceIn(0f, MAX_OUTLINE_BG_EXTRA_SIZE)
+                val targetPadding = if (clamped < 0.5f) DEFAULT_OUTLINE_BG_SIZE else DEFAULT_OUTLINE_BG_SIZE + clamped
+                onValueChange(targetPadding)
             },
             onValueChangeFinished = onCommit,
-            valueRange = MIN_OUTLINE_BG_SIZE..MAX_OUTLINE_BG_SIZE,
+            valueRange = 0f..MAX_OUTLINE_BG_EXTRA_SIZE,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("outline_bg_size_slider")

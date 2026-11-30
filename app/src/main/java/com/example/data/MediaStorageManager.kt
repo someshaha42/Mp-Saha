@@ -692,7 +692,7 @@ class MediaStorageManager(private val context: Context) {
                             com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.5f + 6f
                             com.example.model.LayerAccentMode.BACKGROUND,
                             com.example.model.LayerAccentMode.REVERSE_BACKGROUND ->
-                                (layer.accent.bgPadding.coerceAtLeast(0f) + layer.accent.bgCornerRadius * 0.16f) * 1.5f + 8f
+                                layer.accent.bgPadding.coerceAtLeast(0f) * 1.5f + 8f
                             com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowDistance + layer.accent.shadowBlur * 1.5f + 8f
                             com.example.model.LayerAccentMode.NONE -> 0f
                         }
@@ -758,13 +758,15 @@ class MediaStorageManager(private val context: Context) {
 
     suspend fun saveProjectThumbnail(
         document: ProjectDocument,
-        fontRenderEngine: FontRenderEngine
+        fontRenderEngine: FontRenderEngine,
+        viewportAspectRatio: Float = document.canvas.ratioFloat
     ): String = withContext(Dispatchers.IO) {
         val dir = File(context.filesDir, "thumbnails")
         if (!dir.exists()) dir.mkdirs()
         val thumbFile = File(dir, "${document.id}.png")
-        val thumbW = 360
-        val thumbH = (thumbW / document.canvas.ratioFloat).roundToInt().coerceIn(180, 640)
+        val vpRatio = viewportAspectRatio.coerceIn(0.2f, 5f)
+        val thumbW = if (vpRatio >= 1f) 360 else (360f * vpRatio).roundToInt().coerceIn(180, 360)
+        val thumbH = if (vpRatio >= 1f) (360f / vpRatio).roundToInt().coerceIn(180, 360) else 360
         val bmp = renderProjectToBitmap(document, fontRenderEngine, thumbW, thumbH)
         FileOutputStream(thumbFile).use { out ->
             bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
