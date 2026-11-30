@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
+import com.example.data.LayerTransformMatrix
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppSettings
@@ -74,6 +75,7 @@ enum class ToolDrawerTab(val label: String) {
     FONT("Font"),
     PHOTO("Photo"),
     TEXT("Text"),
+    POSITION("Position"),
     SPACING("Spacing"),
     LINE_SPACING("Line Spacing"),
     ADJUST("Adjust"),
@@ -81,6 +83,15 @@ enum class ToolDrawerTab(val label: String) {
     CORNER_PIN("Corner Pin"),
     THREE_D("3D"),
     FILTER("Filter")
+}
+
+enum class CanvasAlignAction {
+    LEFT,
+    CENTER_X,
+    RIGHT,
+    TOP,
+    CENTER_Y,
+    BOTTOM
 }
 
 enum class EyedropperTarget {
@@ -99,7 +110,7 @@ enum class EyedropperTarget {
  * Zoom, Rotation, and Position are OFF (unlocked) by default.
  */
 data class TransformLockState(
-    val stretchLocked: Boolean = true,
+    val stretchLocked: Boolean = false,
     val zoomLocked: Boolean = false,
     val rotationLocked: Boolean = false,
     val positionLocked: Boolean = false
@@ -1692,18 +1703,50 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (targetLayer.locked) return
         val safeCanvasW = canvasWpx.coerceAtLeast(1f)
         val safeCanvasH = canvasHpx.coerceAtLeast(1f)
-        val minWrapNorm = (44f / safeCanvasW).coerceIn(0.08f, 0.25f)
-        val maxWrapNorm = 0.92f
-        val currentWrapWpx = targetLayer.wrapWidthNorm?.let { it * safeCanvasW } ?: boxWpx
+        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        val effPx = targetLayer.fontSizeSp * density
+        val maxBoxW = (safeCanvasW * 0.92f).coerceAtLeast(64f)
+        val doc = _document.value
+        val unwrappedBounds = fontRenderEngine.measureTextLayerBounds(
+            layer = targetLayer,
+            effectiveFontSizePx = effPx,
+            maxWidthPx = maxBoxW,
+            emojiSourceMode = doc.emojiSourceMode,
+            appEmojiFontId = doc.appEmojiFontId,
+            exactWrapWidthPx = null
+        )
+        val minWrapPx = 24f
+        val maxWrapPx = maxOf(unwrappedBounds.widthPx, minWrapPx).coerceAtMost(maxBoxW)
+        val minWrapNorm = (minWrapPx / safeCanvasW).coerceIn(0.01f, 0.25f)
+        val maxWrapNorm = (maxWrapPx / safeCanvasW).coerceIn(minWrapNorm, 0.92f)
+
         val scaleXEff = (targetLayer.scale * targetLayer.stretchX).coerceAtLeast(0.05f)
+        val rawCurrentWrapPx = targetLayer.wrapWidthNorm?.let { it * safeCanvasW } ?: maxWrapPx
+        val currentWrapWpx = rawCurrentWrapPx.coerceIn(minWrapPx, maxWrapPx)
         val deltaBoxPx = (screenLocalDeltaX / scaleXEff) * signX
-        val nextWrapPx = (currentWrapWpx + deltaBoxPx).coerceIn(minWrapNorm * safeCanvasW, maxWrapNorm * safeCanvasW)
-        val actualDeltaDispW = (nextWrapPx - currentWrapWpx) * scaleXEff
+        val nextWrapPx = (currentWrapWpx + deltaBoxPx).coerceIn(minWrapPx, maxWrapPx)
+        val nextWrapNorm: Float? = if (nextWrapPx >= maxWrapPx - 0.5f && deltaBoxPx >= 0f) {
+            null
+        } else {
+            (nextWrapPx / safeCanvasW).coerceIn(minWrapNorm, maxWrapNorm)
+        }
+
+        val newExactWrapPx = nextWrapNorm?.let { (it * safeCanvasW).coerceIn(minWrapPx, maxBoxW) }
+        val newBounds = fontRenderEngine.measureTextLayerBounds(
+            layer = targetLayer,
+            effectiveFontSizePx = effPx,
+            maxWidthPx = maxBoxW,
+            emojiSourceMode = doc.emojiSourceMode,
+            appEmojiFontId = doc.appEmojiFontId,
+            exactWrapWidthPx = newExactWrapPx
+        )
+        val oldVisualW = boxWpx.coerceAtLeast(minWrapPx)
+        val newVisualW = newBounds.widthPx.coerceAtLeast(minWrapPx)
+        val actualDeltaDispW = (newVisualW - oldVisualW) * scaleXEff
         val shiftLocalX = signX * (actualDeltaDispW * 0.5f)
         val rad = Math.toRadians(targetLayer.rotationDeg.toDouble())
         val dxCanvasPx = (shiftLocalX * cos(rad)).toFloat()
         val dyCanvasPx = (shiftLocalX * sin(rad)).toFloat()
-        val nextWrapNorm = (nextWrapPx / safeCanvasW).coerceIn(minWrapNorm, maxWrapNorm)
         beginTransformTransaction()
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, layerId) { layer ->
@@ -2038,6 +2081,138 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun alignSelectedLayerToCanvas(
+        action: CanvasAlignAction,
+        canvasWpx: Float,
+        canvasHpx: Float,
+        density: Float
+    ) {
+        val selId = _document.value.selectedLayerId ?: return
+        val target = findLayerRecursive(_document.value.layers, selId) ?: return
+        if (target.locked) return
+
+        val safeW = canvasWpx.coerceAtLeast(1f)
+        val safeH = canvasHpx.coerceAtLeast(1f)
+
+        if (action == CanvasAlignAction.CENTER_X) {
+            commitChange { doc ->
+                doc.copy(
+                    layers = mapLayerRecursive(doc.layers, selId) { layer ->
+                        if (layer.locked) layer else layer.withBaseTransform(offsetXNorm = 0f)
+                    }
+                )
+            }
+            return
+        }
+        if (action == CanvasAlignAction.CENTER_Y) {
+            commitChange { doc ->
+                doc.copy(
+                    layers = mapLayerRecursive(doc.layers, selId) { layer ->
+                        if (layer.locked) layer else layer.withBaseTransform(offsetYNorm = 0f)
+                    }
+                )
+            }
+            return
+        }
+
+        val baseUnitPx = minOf(safeW, safeH)
+        val (boxWpx, boxHpx) = when (target) {
+            is ImageLayer -> {
+                val bmp = _imageBitmaps.value[target.uriString]
+                val cropNorm = target.crop.normalized()
+                val rawW = bmp?.width ?: target.originalWidth.coerceAtLeast(1)
+                val rawH = bmp?.height ?: target.originalHeight.coerceAtLeast(1)
+                val srcW = ((cropNorm.right - cropNorm.left) * rawW).roundToInt().coerceAtLeast(1)
+                val srcH = ((cropNorm.bottom - cropNorm.top) * rawH).roundToInt().coerceAtLeast(1)
+                val imgRatio = srcW.toFloat() / srcH.toFloat()
+                val bw = if (imgRatio >= 1f) baseUnitPx * 0.85f else baseUnitPx * 0.85f * imgRatio
+                val bh = if (imgRatio >= 1f) baseUnitPx * 0.85f / imgRatio else baseUnitPx * 0.85f
+                bw.coerceAtLeast(24f) to bh.coerceAtLeast(24f)
+            }
+            is TextLayer -> {
+                val doc = _document.value
+                val effPx = target.fontSizeSp * density.coerceAtLeast(1f)
+                val maxBoxW = (safeW * 0.92f).coerceAtLeast(64f)
+                val exactWrapPx = target.wrapWidthNorm?.let { (it * safeW).coerceIn(24f, maxBoxW) }
+                val measured = fontRenderEngine.measureTextLayerBounds(
+                    layer = target,
+                    effectiveFontSizePx = effPx,
+                    maxWidthPx = maxBoxW,
+                    emojiSourceMode = doc.emojiSourceMode,
+                    appEmojiFontId = doc.appEmojiFontId,
+                    exactWrapWidthPx = exactWrapPx
+                )
+                measured.widthPx.coerceAtLeast(24f) to measured.heightPx.coerceAtLeast(24f)
+            }
+            is GroupLayer -> {
+                val bp = (baseUnitPx * 0.64f).coerceAtLeast(24f)
+                bp to bp
+            }
+        }
+
+        val lc = target.liveCrop.normalized()
+        val effNormL = if (target.flipHorizontal) (1f - lc.right).coerceIn(0f, 1f) else lc.left
+        val effNormR = if (target.flipHorizontal) (1f - lc.left).coerceIn(0f, 1f) else lc.right
+        val quadPts = LayerTransformMatrix.mapQuadForRect(
+            left = effNormL * boxWpx,
+            top = lc.top * boxHpx,
+            right = effNormR * boxWpx,
+            bottom = lc.bottom * boxHpx,
+            boxW = boxWpx,
+            boxH = boxHpx,
+            transform3D = target.transform3D,
+            cornerPin = target.cornerPin
+        )
+
+        val sx = target.scale * target.stretchX
+        val sy = target.scale * target.stretchY
+        val rad = Math.toRadians(target.rotationDeg.toDouble())
+        val cosR = cos(rad).toFloat()
+        val sinR = sin(rad).toFloat()
+
+        var minRx = Float.POSITIVE_INFINITY
+        var maxRx = Float.NEGATIVE_INFINITY
+        var minRy = Float.POSITIVE_INFINITY
+        var maxRy = Float.NEGATIVE_INFINITY
+        for (i in 0 until 4) {
+            val lx = (quadPts[i * 2] - boxWpx * 0.5f) * sx
+            val ly = (quadPts[i * 2 + 1] - boxHpx * 0.5f) * sy
+            val rx = lx * cosR - ly * sinR
+            val ry = lx * sinR + ly * cosR
+            if (rx < minRx) minRx = rx
+            if (rx > maxRx) maxRx = rx
+            if (ry < minRy) minRy = ry
+            if (ry > maxRy) maxRy = ry
+        }
+
+        commitChange { doc ->
+            doc.copy(
+                layers = mapLayerRecursive(doc.layers, selId) { layer ->
+                    if (layer.locked) {
+                        layer
+                    } else {
+                        when (action) {
+                            CanvasAlignAction.LEFT -> layer.withBaseTransform(
+                                offsetXNorm = ((-safeW * 0.5f - minRx) / safeW).coerceIn(-0.98f, 0.98f)
+                            )
+                            CanvasAlignAction.RIGHT -> layer.withBaseTransform(
+                                offsetXNorm = ((safeW * 0.5f - maxRx) / safeW).coerceIn(-0.98f, 0.98f)
+                            )
+                            CanvasAlignAction.TOP -> layer.withBaseTransform(
+                                offsetYNorm = ((-safeH * 0.5f - minRy) / safeH).coerceIn(-0.98f, 0.98f)
+                            )
+                            CanvasAlignAction.BOTTOM -> layer.withBaseTransform(
+                                offsetYNorm = ((safeH * 0.5f - maxRy) / safeH).coerceIn(-0.98f, 0.98f)
+                            )
+                            CanvasAlignAction.CENTER_X -> layer.withBaseTransform(offsetXNorm = 0f)
+                            CanvasAlignAction.CENTER_Y -> layer.withBaseTransform(offsetYNorm = 0f)
+                        }
+                    }
+                }
+            )
+        }
+    }
+
     fun resetAllSelectedLayer3D() {
         val selId = _document.value.selectedLayerId ?: return
         commitChange { doc ->
@@ -2222,7 +2397,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun duplicateLayer(layerId: String) {
         if (!canAddLayer()) return
         val target = findLayerRecursive(_document.value.layers, layerId) ?: return
-        val copied = cloneLayerWithNewIds(target, shiftOffset = 0.05f)
+        val copied = cloneLayerWithNewIds(target, shiftOffset = 0f)
         commitChange { doc ->
             doc.copy(
                 layers = doc.layers + copied,

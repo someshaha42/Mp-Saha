@@ -36,10 +36,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -78,6 +78,8 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
@@ -183,6 +185,7 @@ fun EditorCanvasViewport(
     onUpdateCropTransient: ((ImageCropRect) -> ImageCropRect) -> Unit = {},
     onCommitCrop: ((ImageCropRect) -> ImageCropRect) -> Unit = {},
     onEyedropperTap: (normX: Float, normY: Float) -> Unit,
+    onCanvasViewportSizeChanged: (Float, Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val ratio = document.canvas.ratioFloat
@@ -466,8 +469,13 @@ fun EditorCanvasViewport(
         Box(
             modifier = boxModifier
                 .onSizeChanged { sz ->
-                    canvasBoxWpx = sz.width.toFloat().coerceAtLeast(1f)
-                    canvasBoxHpx = sz.height.toFloat().coerceAtLeast(1f)
+                    val w = sz.width.toFloat().coerceAtLeast(1f)
+                    val h = sz.height.toFloat().coerceAtLeast(1f)
+                    canvasBoxWpx = w
+                    canvasBoxHpx = h
+                    if (!isPreviewMirror) {
+                        onCanvasViewportSizeChanged(w, h)
+                    }
                 }
                 .graphicsLayer {
                     scaleX = canvasZoom
@@ -1210,8 +1218,10 @@ private fun RenderCanvasLayerNode(
                                 locks = transformLocks,
                                 showPrimaryCornerActions = isPrimarySelected,
                                 hideVisuals = hideSelectionVisuals,
-                                onCopyClick = { onDuplicateLayer(layer.id) },
-                                onFlipHorizontalClick = { onFlipHorizontalLayer(layer.id) },
+                                onDeleteClick = { onDeleteLayer(layer.id) },
+                                onRotateDelta = { rotDelta ->
+                                    onTransformLayer(layer.id, 0f, 0f, 1f, rotDelta, 1f, 1f)
+                                },
                                 onBeginTransaction = onBeginTransformTransaction,
                                 onEndTransaction = onEndTransformTransaction,
                                 onUniformZoom = { zoomFactor ->
@@ -1320,8 +1330,10 @@ private fun RenderCanvasLayerNode(
                                 locks = transformLocks,
                                 showPrimaryCornerActions = isPrimarySelected,
                                 hideVisuals = hideSelectionVisuals,
-                                onCopyClick = { onDuplicateLayer(layer.id) },
-                                onFlipHorizontalClick = { onFlipHorizontalLayer(layer.id) },
+                                onDeleteClick = { onDeleteLayer(layer.id) },
+                                onRotateDelta = { rotDelta ->
+                                    onTransformLayer(layer.id, 0f, 0f, 1f, rotDelta, 1f, 1f)
+                                },
                                 onBeginTransaction = onBeginTransformTransaction,
                                 onEndTransaction = onEndTransformTransaction,
                                 onUniformZoom = { zoomFactor ->
@@ -1562,8 +1574,12 @@ private fun RenderCanvasLayerNode(
                                     locks = transformLocks,
                                     showPrimaryCornerActions = isPrimarySelected,
                                     hideVisuals = hideSelectionVisuals,
-                                    onCopyClick = { onDuplicateLayer(layer.id) },
-                                    onFlipHorizontalClick = { onFlipHorizontalLayer(layer.id) },
+                                    onDeleteClick = { onDeleteLayer(layer.id) },
+                                    onRotateDelta = { rotDelta ->
+                                        if (!effectiveLocked) {
+                                            onTransformLayer(layer.id, 0f, 0f, 1f, rotDelta, 1f, 1f)
+                                        }
+                                    },
                                     onBeginTransaction = onBeginTransformTransaction,
                                     onEndTransaction = onEndTransformTransaction,
                                     onUniformZoom = { zoomFactor ->
@@ -1729,8 +1745,12 @@ private fun RenderCanvasLayerNode(
                                     locks = transformLocks,
                                     showPrimaryCornerActions = isPrimarySelected,
                                     hideVisuals = hideSelectionVisuals,
-                                    onCopyClick = { onDuplicateLayer(layer.id) },
-                                    onFlipHorizontalClick = { onFlipHorizontalLayer(layer.id) },
+                                    onDeleteClick = { onDeleteLayer(layer.id) },
+                                    onRotateDelta = { rotDelta ->
+                                        if (!effectiveLocked) {
+                                            onTransformLayer(layer.id, 0f, 0f, 1f, rotDelta, 1f, 1f)
+                                        }
+                                    },
                                     onBeginTransaction = onBeginTransformTransaction,
                                     onEndTransaction = onEndTransformTransaction,
                                     onUniformZoom = { zoomFactor ->
@@ -1765,7 +1785,7 @@ private fun RenderCanvasLayerNode(
             is TextLayer -> {
                 val effPx = layer.fontSizeSp * density
                 val maxBoxW = (canvasWpx * 0.92f).coerceAtLeast(64f)
-                val exactWrapPx = layer.wrapWidthNorm?.let { (it * canvasWpx).coerceIn(44f, maxBoxW) }
+                val exactWrapPx = layer.wrapWidthNorm?.let { (it * canvasWpx).coerceIn(24f, maxBoxW) }
                 val measured = remember(
                     layer.text,
                     layer.fontId,
@@ -1773,6 +1793,12 @@ private fun RenderCanvasLayerNode(
                     layer.isBold,
                     layer.isItalic,
                     layer.letterSpacing,
+                    layer.wordSpacing,
+                    layer.lineSpacingMultiplier,
+                    layer.strokeWidth,
+                    layer.bgPillEnabled,
+                    layer.accent,
+                    layer.preset,
                     layer.align,
                     layer.wrapWidthNorm,
                     document.emojiSourceMode,
@@ -1839,9 +1865,12 @@ private fun RenderCanvasLayerNode(
                         layer.bgPillEnabled,
                         layer.bgPillColorArgb,
                         layer.letterSpacing,
+                        layer.wordSpacing,
+                        layer.lineSpacingMultiplier,
                         layer.align,
                         layer.wrapWidthNorm,
                         layer.accent,
+                        layer.preset,
                         layer.fillStyle,
                         fillMediaBmp,
                         document.emojiSourceMode,
@@ -1877,7 +1906,7 @@ private fun RenderCanvasLayerNode(
                                 canvas = tc,
                                 layer = layer.copy(opacity = 1f),
                                 effectiveFontSizePx = effPx * texScale,
-                                maxWidthPx = ((measured.widthPx + 4f).coerceAtMost(maxBoxW)) * texScale,
+                                maxWidthPx = maxBoxW * texScale,
                                 emojiSourceMode = document.emojiSourceMode,
                                 appEmojiFontId = document.appEmojiFontId,
                                 exactWrapWidthPx = exactWrapPx?.let { it * texScale }
@@ -2035,8 +2064,12 @@ private fun RenderCanvasLayerNode(
                                 showPrimaryCornerActions = isPrimarySelected,
                                 isTextWidthReflow = true,
                                 hideVisuals = hideSelectionVisuals,
-                                onCopyClick = { onDuplicateLayer(layer.id) },
-                                onFlipHorizontalClick = { onFlipHorizontalLayer(layer.id) },
+                                onDeleteClick = { onDeleteLayer(layer.id) },
+                                onRotateDelta = { rotDelta ->
+                                    if (!effectiveLocked) {
+                                        onTransformLayer(layer.id, 0f, 0f, 1f, rotDelta, 1f, 1f)
+                                    }
+                                },
                                 onBeginTransaction = onBeginTransformTransaction,
                                 onEndTransaction = onEndTransformTransaction,
                                 onUniformZoom = { zoomFactor ->
@@ -2116,7 +2149,7 @@ private fun RenderCanvasLayerNode(
                                         canvas = nc,
                                         layer = layer,
                                         effectiveFontSizePx = effPx * renderScale,
-                                        maxWidthPx = ((measured.widthPx + 4f).coerceAtMost(maxBoxW)) * renderScale,
+                                        maxWidthPx = maxBoxW * renderScale,
                                         emojiSourceMode = document.emojiSourceMode,
                                         appEmojiFontId = document.appEmojiFontId,
                                         exactWrapWidthPx = exactWrapPx?.let { it * renderScale }
@@ -2156,8 +2189,12 @@ private fun RenderCanvasLayerNode(
                                 showPrimaryCornerActions = isPrimarySelected,
                                 isTextWidthReflow = true,
                                 hideVisuals = hideSelectionVisuals,
-                                onCopyClick = { onDuplicateLayer(layer.id) },
-                                onFlipHorizontalClick = { onFlipHorizontalLayer(layer.id) },
+                                onDeleteClick = { onDeleteLayer(layer.id) },
+                                onRotateDelta = { rotDelta ->
+                                    if (!effectiveLocked) {
+                                        onTransformLayer(layer.id, 0f, 0f, 1f, rotDelta, 1f, 1f)
+                                    }
+                                },
                                 onBeginTransaction = onBeginTransformTransaction,
                                 onEndTransaction = onEndTransformTransaction,
                                 onUniformZoom = { zoomFactor ->
@@ -2741,7 +2778,7 @@ private fun renderGroupChildToAndroidCanvas(
         is TextLayer -> {
             val effPx = layer.fontSizeSp * density
             val maxBoxW = (canvasWpx * 0.92f).coerceAtLeast(64f)
-            val exactWrapPx = layer.wrapWidthNorm?.let { (it * canvasWpx).coerceIn(44f, maxBoxW) }
+            val exactWrapPx = layer.wrapWidthNorm?.let { (it * canvasWpx).coerceIn(24f, maxBoxW) }
             val measured = fontRenderEngine.measureTextLayerBounds(
                 layer = layer.copy(opacity = effectiveOpacity),
                 effectiveFontSizePx = effPx,
@@ -2761,7 +2798,7 @@ private fun renderGroupChildToAndroidCanvas(
                     canvas = canvas,
                     layer = layer.copy(opacity = effectiveOpacity),
                     effectiveFontSizePx = effPx,
-                    maxWidthPx = (measured.widthPx + 4f).coerceAtMost(maxBoxW),
+                    maxWidthPx = maxBoxW,
                     emojiSourceMode = document.emojiSourceMode,
                     appEmojiFontId = document.appEmojiFontId,
                     exactWrapWidthPx = exactWrapPx
@@ -2796,7 +2833,7 @@ private fun renderGroupChildToAndroidCanvas(
                     canvas = tc,
                     layer = layer.copy(opacity = 1f),
                     effectiveFontSizePx = effPx,
-                    maxWidthPx = (measured.widthPx + 4f).coerceAtMost(maxBoxW),
+                    maxWidthPx = maxBoxW,
                     emojiSourceMode = document.emojiSourceMode,
                     appEmojiFontId = document.appEmojiFontId,
                     exactWrapWidthPx = exactWrapPx
@@ -2932,8 +2969,8 @@ private fun SelectionDotHandlesOverlay(
     showPrimaryCornerActions: Boolean,
     isTextWidthReflow: Boolean = false,
     hideVisuals: Boolean = false,
-    onCopyClick: () -> Unit,
-    onFlipHorizontalClick: () -> Unit,
+    onDeleteClick: () -> Unit,
+    onRotateDelta: (rotDeltaDeg: Float) -> Unit,
     onBeginTransaction: () -> Unit = {},
     onEndTransaction: () -> Unit = {},
     onUniformZoom: (scaleFactor: Float) -> Unit,
@@ -3004,15 +3041,27 @@ private fun SelectionDotHandlesOverlay(
         return if (len > 1f) (dx / len) to (dy / len) else (fallbackX to fallbackY)
     }
 
-    val deleteBoxPx = with(density) { 34.dp.toPx() }
+    val cornerActionBoxPx = with(density) { 36.dp.toPx() }
     val cornerDotBoxPx = with(density) { 26.dp.toPx() }
-    val zoomHandleBoxPx = with(density) { 40.dp.toPx() }
+    val zoomHandleBoxPx = with(density) { 38.dp.toPx() }
     val edgeVBoxWpx = with(density) { 22.dp.toPx() }
     val edgeVBoxHpx = with(density) { 20.dp.toPx() }
     val edgeHBoxWpx = with(density) { 20.dp.toPx() }
     val edgeHBoxHpx = with(density) { 22.dp.toPx() }
+    val reflowBoxWpx = with(density) { 30.dp.toPx() }
+    val reflowBoxHpx = with(density) { 34.dp.toPx() }
+    val handleIconTint = Color(0xFF1F242D)
+    val handleBorderTint = Color.Black.copy(alpha = 0.35f)
+    val liveRectW by rememberUpdatedState(rectW)
+    val liveRectH by rememberUpdatedState(rectH)
+    val liveCenterLocal by rememberUpdatedState(Offset(centerX, centerY))
+    var overlayCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { overlayCoords = it }
+    ) {
         if (!hideVisuals) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val qPath = Path().apply {
@@ -3024,27 +3073,32 @@ private fun SelectionDotHandlesOverlay(
                 }
                 drawPath(
                     path = qPath,
-                    color = dotColor.copy(alpha = 0.65f),
+                    color = Color.Black.copy(alpha = 0.35f),
+                    style = Stroke(width = 2.0.dp.toPx() * strokeCompensation)
+                )
+                drawPath(
+                    path = qPath,
+                    color = if (showPrimaryCornerActions) Color.White.copy(alpha = 0.95f) else dotColor.copy(alpha = 0.85f),
                     style = Stroke(width = 1.2.dp.toPx() * strokeCompensation)
                 )
             }
         }
 
-        // 1. Mapped Top-Left Copy / Duplicate Button
+        // 1. Mapped Top-Left Corner: Delete (X) Button
         if (showPrimaryCornerActions) {
-            val (copyCx, copyCy) = outwardOffsetPoint(tlX, tlY, -0.707f, -0.707f, 8f)
+            val (delCx, delCy) = outwardOffsetPoint(tlX, tlY, -0.707f, -0.707f, 11f)
             Box(
                 modifier = Modifier
                     .offset {
                         IntOffset(
-                            (copyCx - deleteBoxPx * 0.5f).roundToInt(),
-                            (copyCy - deleteBoxPx * 0.5f).roundToInt()
+                            (delCx - cornerActionBoxPx * 0.5f).roundToInt(),
+                            (delCy - cornerActionBoxPx * 0.5f).roundToInt()
                         )
                     }
-                    .size(34.dp)
+                    .size(36.dp)
                     .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
-                    .clickable(onClick = onCopyClick)
-                    .testTag("selection_copy_button"),
+                    .clickable(onClick = onDeleteClick)
+                    .testTag("selection_delete_button"),
                 contentAlignment = Alignment.Center
             ) {
                 if (!hideVisuals) {
@@ -3052,52 +3106,14 @@ private fun SelectionDotHandlesOverlay(
                         modifier = Modifier
                             .size(22.dp)
                             .clip(CircleShape)
-                            .background(dotColor)
-                            .border(1.5.dp, Color.White, CircleShape),
+                            .background(Color.White)
+                            .border(1.2.dp, handleBorderTint, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = "Duplicate Layer",
-                            tint = Color.White,
-                            modifier = Modifier.size(13.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Mapped Top-Right Corner: Flip Horizontal Button (or zoom dot when secondary multi-selected)
-        if (showPrimaryCornerActions) {
-            val (flipCx, flipCy) = outwardOffsetPoint(trX, trY, 0.707f, -0.707f, 8f)
-            val isFlipped = liveLayer.flipHorizontal
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            (flipCx - deleteBoxPx * 0.5f).roundToInt(),
-                            (flipCy - deleteBoxPx * 0.5f).roundToInt()
-                        )
-                    }
-                    .size(34.dp)
-                    .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
-                    .clickable(onClick = onFlipHorizontalClick)
-                    .testTag("selection_flip_horizontal_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                if (!hideVisuals) {
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(if (isFlipped) StudioAmber else dotColor)
-                            .border(1.5.dp, Color.White, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Flip,
-                            contentDescription = "Flip Horizontal",
-                            tint = if (isFlipped) Color.Black else Color.White,
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Delete Layer",
+                            tint = handleIconTint,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -3105,74 +3121,182 @@ private fun SelectionDotHandlesOverlay(
             }
         }
 
-        // 2b. Mapped Bottom-Left (and Top-Right in secondary multi-select) Corner Zoom Dots
-        val cornerDots = buildList {
-            if (!showPrimaryCornerActions) {
-                add(Triple(trX, trY, 0.707f to -0.707f) to 0)
-            }
-            add(Triple(blX, blY, -0.707f to 0.707f) to 1)
-        }
-        cornerDots.forEach { (pointTriple, idx) ->
-            val (px, py, fallbackDir) = pointTriple
-            val (cPosX, cPosY) = outwardOffsetPoint(px, py, fallbackDir.first, fallbackDir.second, 5f)
-            val (rx, ry) = radialUnit(px, py, fallbackDir.first, fallbackDir.second)
+        // 2. Mapped Top-Right Corner: Rotate Handle (or zoom dot when secondary multi-selected)
+        if (showPrimaryCornerActions) {
+            val (rotCx, rotCy) = outwardOffsetPoint(trX, trY, 0.707f, -0.707f, 11f)
+            var rotateHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
             Box(
                 modifier = Modifier
                     .offset {
                         IntOffset(
-                            (cPosX - cornerDotBoxPx * 0.5f).roundToInt(),
-                            (cPosY - cornerDotBoxPx * 0.5f).roundToInt()
+                            (rotCx - cornerActionBoxPx * 0.5f).roundToInt(),
+                            (rotCy - cornerActionBoxPx * 0.5f).roundToInt()
                         )
                     }
-                    .size(26.dp)
+                    .size(36.dp)
                     .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
-                    .pointerInput(liveLayer.id, "corner_$idx") {
-                        detectScaleAwareDragGestures(
-                            effectiveScaleProvider = {
-                                val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
-                                val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
-                                liveCanvasZoom * max(liveLayer.scale * liveLayer.stretchX * lx, liveLayer.scale * liveLayer.stretchY * ly)
-                            },
-                            onDragStart = onBeginTransaction,
-                            onDragEnd = onEndTransaction
-                        ) { change, dragAmount ->
-                            change.consume()
-                            val curLocks = liveLocks
-                            val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
-                            val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
-                            val realDeltaX = dragAmount.x * (liveLayer.scale * liveLayer.stretchX * lx)
-                            val realDeltaY = dragAmount.y * (liveLayer.scale * liveLayer.stretchY * ly)
-                            if (!curLocks.zoomLocked) {
-                                val radialDelta = (realDeltaX * rx + realDeltaY * ry) * 0.78f
-                                val curSpan = min(
-                                    rectW * liveLayer.scale * liveLayer.stretchX,
-                                    rectH * liveLayer.scale * liveLayer.stretchY
-                                ).coerceAtLeast(40f)
-                                val zoomFactor = (1f + radialDelta / curSpan).coerceIn(0.88f, 1.14f)
-                                onUniformZoom(zoomFactor)
-                            } else if (!curLocks.positionLocked) {
-                                onEdgePan(realDeltaX / (liveLayer.scale * liveLayer.stretchX), realDeltaY / (liveLayer.scale * liveLayer.stretchY))
+                    .onGloballyPositioned { rotateHandleCoords = it }
+                    .pointerInput(liveLayer.id, "top_right_rotate") {
+                        val minLeverPx = with(density) { 125.dp.toPx() }
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val activeId = down.id
+                            val downRoot = rotateHandleCoords
+                                ?.takeIf { it.isAttached }
+                                ?.localToRoot(down.position)
+                                ?: down.position
+                            var prevRoot = downRoot
+                            var pastTouchSlop = false
+                            var gestureCenterRoot = overlayCoords
+                                ?.takeIf { it.isAttached }
+                                ?.localToRoot(liveCenterLocal)
+                            val touchSlopPx = (viewConfiguration.touchSlop * 0.5f).coerceIn(4f, 16f)
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == activeId }
+                                        ?: event.changes.firstOrNull()
+                                    if (change == null || !change.pressed) break
+                                    val curRoot = rotateHandleCoords
+                                        ?.takeIf { it.isAttached }
+                                        ?.localToRoot(change.position)
+                                        ?: change.position
+                                    if (!pastTouchSlop) {
+                                        if ((curRoot - downRoot).getDistance() >= touchSlopPx) {
+                                            pastTouchSlop = true
+                                            if (gestureCenterRoot == null) {
+                                                gestureCenterRoot = overlayCoords
+                                                    ?.takeIf { it.isAttached }
+                                                    ?.localToRoot(liveCenterLocal)
+                                            }
+                                            prevRoot = curRoot
+                                            onBeginTransaction()
+                                            change.consume()
+                                        }
+                                    } else {
+                                        val rootDelta = curRoot - prevRoot
+                                        val midRoot = Offset(
+                                            (curRoot.x + prevRoot.x) * 0.5f,
+                                            (curRoot.y + prevRoot.y) * 0.5f
+                                        )
+                                        prevRoot = curRoot
+                                        if (rootDelta != Offset.Zero) {
+                                            change.consume()
+                                            if (!liveLocks.rotationLocked) {
+                                                val cRoot = overlayCoords
+                                                    ?.takeIf { it.isAttached }
+                                                    ?.localToRoot(liveCenterLocal)
+                                                    ?: gestureCenterRoot
+                                                if (cRoot != null) {
+                                                    val dx = midRoot.x - cRoot.x
+                                                    val dy = midRoot.y - cRoot.y
+                                                    val dist = hypot(dx, dy)
+                                                    if (dist >= 12f) {
+                                                        val rx = dx / dist
+                                                        val ry = dy / dist
+                                                        val tangentialPx = rootDelta.x * (-ry) + rootDelta.y * rx
+                                                        val effectiveRadius = max(dist, minLeverPx)
+                                                        val rotDeltaDeg = ((tangentialPx / effectiveRadius) *
+                                                            (180f / PI.toFloat()) * 0.72f)
+                                                            .coerceIn(-12f, 12f)
+                                                        onRotateDelta(rotDeltaDeg)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } finally {
+                                if (pastTouchSlop) onEndTransaction()
                             }
                         }
                     }
-                    .testTag("corner_zoom_dot_$idx"),
+                    .testTag("selection_rotate_handle"),
                 contentAlignment = Alignment.Center
             ) {
                 if (!hideVisuals) {
                     Box(
                         modifier = Modifier
-                            .size(11.dp)
+                            .size(22.dp)
                             .clip(CircleShape)
                             .background(Color.White)
-                            .border(2.dp, dotColor, CircleShape)
-                    )
+                            .border(1.2.dp, handleBorderTint, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RotateRight,
+                            contentDescription = "Rotate Layer",
+                            tint = handleIconTint,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        } else {
+            // Secondary multi-select corner zoom dots
+            listOf(
+                Triple(trX, trY, 0.707f to -0.707f) to 0,
+                Triple(blX, blY, -0.707f to 0.707f) to 1
+            ).forEach { (pointTriple, idx) ->
+                val (px, py, fallbackDir) = pointTriple
+                val (cPosX, cPosY) = outwardOffsetPoint(px, py, fallbackDir.first, fallbackDir.second, 5f)
+                val (rx, ry) = radialUnit(px, py, fallbackDir.first, fallbackDir.second)
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                (cPosX - cornerDotBoxPx * 0.5f).roundToInt(),
+                                (cPosY - cornerDotBoxPx * 0.5f).roundToInt()
+                            )
+                        }
+                        .size(26.dp)
+                        .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
+                        .pointerInput(liveLayer.id, "corner_$idx") {
+                            detectScaleAwareDragGestures(
+                                effectiveScaleProvider = {
+                                    val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
+                                    val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
+                                    liveCanvasZoom * max(liveLayer.scale * liveLayer.stretchX * lx, liveLayer.scale * liveLayer.stretchY * ly)
+                                },
+                                onDragStart = onBeginTransaction,
+                                onDragEnd = onEndTransaction
+                            ) { change, dragAmount ->
+                                change.consume()
+                                val curLocks = liveLocks
+                                val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
+                                val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
+                                val realDeltaX = dragAmount.x * (liveLayer.scale * liveLayer.stretchX * lx)
+                                val realDeltaY = dragAmount.y * (liveLayer.scale * liveLayer.stretchY * ly)
+                                if (!curLocks.zoomLocked) {
+                                    val radialDelta = (realDeltaX * rx + realDeltaY * ry) * 0.78f
+                                    val curSpan = min(
+                                        rectW * liveLayer.scale * liveLayer.stretchX,
+                                        rectH * liveLayer.scale * liveLayer.stretchY
+                                    ).coerceAtLeast(40f)
+                                    val zoomFactor = (1f + radialDelta / curSpan).coerceIn(0.88f, 1.14f)
+                                    onUniformZoom(zoomFactor)
+                                }
+                            }
+                        }
+                        .testTag("corner_zoom_dot_$idx"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!hideVisuals) {
+                        Box(
+                            modifier = Modifier
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .border(2.dp, dotColor, CircleShape)
+                        )
+                    }
                 }
             }
         }
 
-        // 3. Mapped Bottom-Right Corner: Larger Zoom Handle Icon
+        // 3. Mapped Bottom-Right Corner: Zoom Handle Icon
         run {
-            val (brPosX, brPosY) = outwardOffsetPoint(brX, brY, 0.707f, 0.707f, 8f)
+            val (brPosX, brPosY) = outwardOffsetPoint(brX, brY, 0.707f, 0.707f, 11f)
             val (rx, ry) = radialUnit(brX, brY, 0.707f, 0.707f)
             Box(
                 modifier = Modifier
@@ -3182,7 +3306,7 @@ private fun SelectionDotHandlesOverlay(
                             (brPosY - zoomHandleBoxPx * 0.5f).roundToInt()
                         )
                     }
-                    .size(40.dp)
+                    .size(38.dp)
                     .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
                     .pointerInput(liveLayer.id, "bottom_right_zoom") {
                         detectScaleAwareDragGestures(
@@ -3208,8 +3332,6 @@ private fun SelectionDotHandlesOverlay(
                                 ).coerceAtLeast(40f)
                                 val zoomFactor = (1f + radialDelta / curSpan).coerceIn(0.88f, 1.14f)
                                 onUniformZoom(zoomFactor)
-                            } else if (!curLocks.positionLocked) {
-                                onEdgePan(realDeltaX / (liveLayer.scale * liveLayer.stretchX), realDeltaY / (liveLayer.scale * liveLayer.stretchY))
                             }
                         }
                     }
@@ -3219,36 +3341,34 @@ private fun SelectionDotHandlesOverlay(
                 if (!hideVisuals) {
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
+                            .size(22.dp)
                             .clip(CircleShape)
-                            .background(dotColor)
-                            .border(2.dp, Color.White, CircleShape),
+                            .background(Color.White)
+                            .border(1.2.dp, handleBorderTint, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.OpenInFull,
                             contentDescription = "Zoom Layer",
-                            tint = Color.White,
-                            modifier = Modifier.size(15.dp)
+                            tint = handleIconTint,
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
             }
         }
 
-        // 4. Mapped Top & Bottom Edge Midpoint Handles
+        // 4. Mapped Top & Bottom Edge Midpoint Dots -> Vertical Stretch ONLY when dragging the dots
         listOf(
             Triple(topMidX, topMidY, -1f),
             Triple(botMidX, botMidY, 1f)
         ).forEachIndexed { idx, (mx, my, signY) ->
-            val (posX, posY) = outwardOffsetPoint(mx, my, 0f, signY, 5f)
-            val (rx, ry) = radialUnit(mx, my, 0f, signY)
             Box(
                 modifier = Modifier
                     .offset {
                         IntOffset(
-                            (posX - edgeVBoxWpx * 0.5f).roundToInt(),
-                            (posY - edgeVBoxHpx * 0.5f).roundToInt()
+                            (mx - edgeVBoxWpx * 0.5f).roundToInt(),
+                            (my - edgeVBoxHpx * 0.5f).roundToInt()
                         )
                     }
                     .size(width = 22.dp, height = 20.dp)
@@ -3264,19 +3384,10 @@ private fun SelectionDotHandlesOverlay(
                         ) { change, dragAmount ->
                             change.consume()
                             val curLocks = liveLocks
-                            val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
                             val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
-                            val screenLocalDx = dragAmount.x * (liveLayer.scale * liveLayer.stretchX * lx)
                             val screenLocalDy = dragAmount.y * (liveLayer.scale * liveLayer.stretchY * ly)
                             if (!curLocks.stretchLocked) {
                                 onAnchoredEdgeStretch(0f, signY, 0f, screenLocalDy, rectW, rectH)
-                            } else if (!curLocks.zoomLocked) {
-                                val radialDelta = screenLocalDx * rx + screenLocalDy * ry
-                                val curSpan = (rectH * liveLayer.scale * liveLayer.stretchY).coerceAtLeast(40f)
-                                val zoomFactor = (1f + radialDelta / curSpan).coerceIn(0.88f, 1.14f)
-                                onUniformZoom(zoomFactor)
-                            } else if (!curLocks.positionLocked) {
-                                onEdgePan(screenLocalDx / (liveLayer.scale * liveLayer.stretchX), screenLocalDy / (liveLayer.scale * liveLayer.stretchY))
                             }
                         }
                     }
@@ -3284,100 +3395,162 @@ private fun SelectionDotHandlesOverlay(
                 contentAlignment = Alignment.Center
             ) {
                 if (!hideVisuals) {
-                    if (!locks.stretchLocked) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 14.dp, height = 6.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(StudioAmber)
-                                .border(1.2.dp, Color.White, RoundedCornerShape(999.dp))
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                                .border(1.5.dp, dotColor, CircleShape)
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(1.2.dp, handleBorderTint, CircleShape)
+                    )
                 }
             }
         }
 
-        // 5. Mapped Left & Right Edge Midpoint Handles
+        // 5. Mapped Left & Right Edge Midpoint Handles:
+        // - For Text: Left dot = Horizontal Stretch; Right pill/minus = Text Wrap/Reflow
+        // - For Image/Group: Left & Right dots = Horizontal Stretch ONLY via the dots
         listOf(
             Triple(leftMidX, leftMidY, -1f),
             Triple(rightMidX, rightMidY, 1f)
         ).forEachIndexed { idx, (mx, my, signX) ->
-            val (posX, posY) = outwardOffsetPoint(mx, my, signX, 0f, 5f)
-            val (rx, ry) = radialUnit(mx, my, signX, 0f)
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            (posX - edgeHBoxWpx * 0.5f).roundToInt(),
-                            (posY - edgeHBoxHpx * 0.5f).roundToInt()
-                        )
-                    }
-                    .size(width = 20.dp, height = 22.dp)
-                    .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
-                    .pointerInput(liveLayer.id, "anchored_h_$idx", isTextWidthReflow) {
-                        detectScaleAwareDragGestures(
-                            effectiveScaleProvider = {
-                                val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
-                                liveCanvasZoom * liveLayer.scale * liveLayer.stretchX * lx
-                            },
-                            onDragStart = onBeginTransaction,
-                            onDragEnd = onEndTransaction
-                        ) { change, dragAmount ->
-                            change.consume()
-                            val curLocks = liveLocks
-                            val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
-                            val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
-                            val screenLocalDx = dragAmount.x * (liveLayer.scale * liveLayer.stretchX * lx)
-                            val screenLocalDy = dragAmount.y * (liveLayer.scale * liveLayer.stretchY * ly)
-                            if (isTextWidthReflow) {
-                                onTextWidthReflowDrag(signX, screenLocalDx, rectW)
-                            } else if (!curLocks.stretchLocked) {
-                                onAnchoredEdgeStretch(signX, 0f, screenLocalDx, 0f, rectW, rectH)
-                            } else if (!curLocks.zoomLocked) {
-                                val radialDelta = screenLocalDx * rx + screenLocalDy * ry
-                                val curSpan = (rectW * liveLayer.scale * liveLayer.stretchX).coerceAtLeast(40f)
-                                val zoomFactor = (1f + radialDelta / curSpan).coerceIn(0.88f, 1.14f)
-                                onUniformZoom(zoomFactor)
-                            } else if (!curLocks.positionLocked) {
-                                onEdgePan(screenLocalDx / (liveLayer.scale * liveLayer.stretchX), screenLocalDy / (liveLayer.scale * liveLayer.stretchY))
+            val isRightTextReflowHandle = isTextWidthReflow && idx == 1
+            if (isRightTextReflowHandle) {
+                var reflowHandleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                (mx - reflowBoxWpx * 0.5f).roundToInt(),
+                                (my - reflowBoxHpx * 0.5f).roundToInt()
+                            )
+                        }
+                        .size(width = 30.dp, height = 34.dp)
+                        .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
+                        .onGloballyPositioned { reflowHandleCoords = it }
+                        .pointerInput(liveLayer.id, "anchored_h_reflow_$idx") {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val activeId = down.id
+                                val downRoot = reflowHandleCoords
+                                    ?.takeIf { it.isAttached }
+                                    ?.localToRoot(down.position)
+                                    ?: down.position
+                                var prevRoot = downRoot
+                                var pastTouchSlop = false
+                                val touchSlopPx = (viewConfiguration.touchSlop * 0.45f).coerceIn(3f, 14f)
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == activeId }
+                                            ?: event.changes.firstOrNull()
+                                        if (change == null || !change.pressed) break
+                                        val curRoot = reflowHandleCoords
+                                            ?.takeIf { it.isAttached }
+                                            ?.localToRoot(change.position)
+                                            ?: change.position
+                                        if (!pastTouchSlop) {
+                                            if ((curRoot - downRoot).getDistance() >= touchSlopPx) {
+                                                pastTouchSlop = true
+                                                onBeginTransaction()
+                                                val initialDelta = curRoot - downRoot
+                                                prevRoot = curRoot
+                                                change.consume()
+                                                if (initialDelta != Offset.Zero) {
+                                                    val oc = overlayCoords?.takeIf { it.isAttached }
+                                                    val ux = if (oc != null) {
+                                                        val p0 = oc.localToRoot(Offset.Zero)
+                                                        val p1 = oc.localToRoot(Offset(100f, 0f))
+                                                        val ax = p1 - p0
+                                                        val len = ax.getDistance()
+                                                        if (len > 1e-3f) Offset(ax.x / len, ax.y / len) else Offset(1f, 0f)
+                                                    } else {
+                                                        val rad = Math.toRadians(liveLayer.rotationDeg.toDouble())
+                                                        Offset(cos(rad).toFloat(), sin(rad).toFloat())
+                                                    }
+                                                    val screenLocalDx = (initialDelta.x * ux.x + initialDelta.y * ux.y) /
+                                                        liveCanvasZoom.coerceAtLeast(0.05f)
+                                                    onTextWidthReflowDrag(signX, screenLocalDx, liveRectW)
+                                                }
+                                            }
+                                        } else {
+                                            val rootDelta = curRoot - prevRoot
+                                            prevRoot = curRoot
+                                            if (rootDelta != Offset.Zero) {
+                                                change.consume()
+                                                val oc = overlayCoords?.takeIf { it.isAttached }
+                                                val ux = if (oc != null) {
+                                                    val p0 = oc.localToRoot(Offset.Zero)
+                                                    val p1 = oc.localToRoot(Offset(100f, 0f))
+                                                    val ax = p1 - p0
+                                                    val len = ax.getDistance()
+                                                    if (len > 1e-3f) Offset(ax.x / len, ax.y / len) else Offset(1f, 0f)
+                                                } else {
+                                                    val rad = Math.toRadians(liveLayer.rotationDeg.toDouble())
+                                                    Offset(cos(rad).toFloat(), sin(rad).toFloat())
+                                                }
+                                                val screenLocalDx = (rootDelta.x * ux.x + rootDelta.y * ux.y) /
+                                                    liveCanvasZoom.coerceAtLeast(0.05f)
+                                                onTextWidthReflowDrag(signX, screenLocalDx, liveRectW)
+                                            }
+                                        }
+                                    }
+                                } finally {
+                                    if (pastTouchSlop) onEndTransaction()
+                                }
                             }
                         }
+                        .testTag("text_wrap_reflow_handle"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!hideVisuals) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 7.dp, height = 16.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White)
+                                .border(1.5.dp, Color(0xFF9C27B0), RoundedCornerShape(999.dp))
+                        )
                     }
-                    .testTag("horizontal_stretch_handle_$idx"),
-                contentAlignment = Alignment.Center
-            ) {
-                if (!hideVisuals) {
-                    if (isTextWidthReflow) {
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                (mx - edgeHBoxWpx * 0.5f).roundToInt(),
+                                (my - edgeHBoxHpx * 0.5f).roundToInt()
+                            )
+                        }
+                        .size(width = 20.dp, height = 22.dp)
+                        .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
+                        .pointerInput(liveLayer.id, "anchored_h_$idx") {
+                            detectScaleAwareDragGestures(
+                                effectiveScaleProvider = {
+                                    val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
+                                    liveCanvasZoom * liveLayer.scale * liveLayer.stretchX * lx
+                                },
+                                onDragStart = onBeginTransaction,
+                                onDragEnd = onEndTransaction
+                            ) { change, dragAmount ->
+                                change.consume()
+                                val curLocks = liveLocks
+                                val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
+                                val screenLocalDx = dragAmount.x * (liveLayer.scale * liveLayer.stretchX * lx)
+                                if (!curLocks.stretchLocked) {
+                                    onAnchoredEdgeStretch(signX, 0f, screenLocalDx, 0f, liveRectW, liveRectH)
+                                }
+                            }
+                        }
+                        .testTag("horizontal_stretch_handle_$idx"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!hideVisuals) {
                         Box(
                             modifier = Modifier
-                                .size(width = 6.dp, height = 14.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(StudioAzure)
-                                .border(1.2.dp, Color.White, RoundedCornerShape(999.dp))
-                        )
-                    } else if (!locks.stretchLocked) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 6.dp, height = 14.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(StudioAmber)
-                                .border(1.2.dp, Color.White, RoundedCornerShape(999.dp))
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
+                                .size(10.dp)
                                 .clip(CircleShape)
                                 .background(Color.White)
-                                .border(1.5.dp, dotColor, CircleShape)
+                                .border(1.2.dp, handleBorderTint, CircleShape)
                         )
                     }
                 }

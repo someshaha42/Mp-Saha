@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Save
@@ -152,6 +153,7 @@ import com.example.ui.components.LayersSideDrawer
 import com.example.ui.components.LineSpacingToolPanel
 import com.example.ui.components.MyProjectsSideDrawer
 import com.example.ui.components.PendingPhotoCropOverlay
+import com.example.ui.components.PositionToolPanel
 import com.example.ui.components.RotateTransformPanel
 import com.example.ui.components.SaveExportDialog
 import com.example.ui.components.SpacingToolPanel
@@ -593,6 +595,7 @@ fun EditorScreen(
         var layersBtnOffset by remember { mutableStateOf(Offset.Zero) }
         var layersBtnDragged by remember { mutableStateOf(false) }
         var layersBtnSize by remember { mutableStateOf(IntSize.Zero) }
+        var canvasViewportSizePx by remember { mutableStateOf(360f to 360f) }
 
         BoxWithConstraints(
             modifier = Modifier
@@ -722,6 +725,9 @@ fun EditorScreen(
                                     viewModel.setEyedropperActive(false)
                                 }
                             }
+                        },
+                        onCanvasViewportSizeChanged = { w, h ->
+                            canvasViewportSizePx = w to h
                         }
                     )
 
@@ -889,6 +895,19 @@ fun EditorScreen(
                                                 onEndTransaction = { viewModel.endTransformTransaction() }
                                             )
                                         }
+                                        ToolDrawerTab.POSITION -> {
+                                            PositionToolPanel(
+                                                selectedLayer = selectedLayer,
+                                                onAlign = { action ->
+                                                    viewModel.alignSelectedLayerToCanvas(
+                                                        action = action,
+                                                        canvasWpx = canvasViewportSizePx.first,
+                                                        canvasHpx = canvasViewportSizePx.second,
+                                                        density = density.density
+                                                    )
+                                                }
+                                            )
+                                        }
                                         ToolDrawerTab.TEXT -> {
                                             TextToolPanel(
                                                 selectedTextLayer = selectedTextLayer,
@@ -1015,6 +1034,14 @@ fun EditorScreen(
                                             selected = activeToolDrawer == ToolDrawerTab.LINE_SPACING,
                                             tag = "bottom_tool_line_spacing",
                                             onClick = { viewModel.openToolDrawer(ToolDrawerTab.LINE_SPACING) }
+                                        ),
+                                        DockToolSpec(
+                                            id = "dock_position",
+                                            icon = Icons.Rounded.OpenWith,
+                                            label = "Position",
+                                            selected = activeToolDrawer == ToolDrawerTab.POSITION,
+                                            tag = "bottom_tool_position",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.POSITION) }
                                         )
                                     )
                                     isPhotoSelected -> listOf(
@@ -1036,9 +1063,26 @@ fun EditorScreen(
                                                 viewModel.ensureImageLayerSelectedForAdjust()
                                                 viewModel.openToolDrawer(ToolDrawerTab.ADJUST)
                                             }
+                                        ),
+                                        DockToolSpec(
+                                            id = "dock_position",
+                                            icon = Icons.Rounded.OpenWith,
+                                            label = "Position",
+                                            selected = activeToolDrawer == ToolDrawerTab.POSITION,
+                                            tag = "bottom_tool_position",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.POSITION) }
                                         )
                                     )
-                                    selectedLayer is GroupLayer -> emptyList()
+                                    selectedLayer is GroupLayer -> listOf(
+                                        DockToolSpec(
+                                            id = "dock_position",
+                                            icon = Icons.Rounded.OpenWith,
+                                            label = "Position",
+                                            selected = activeToolDrawer == ToolDrawerTab.POSITION,
+                                            tag = "bottom_tool_position",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.POSITION) }
+                                        )
+                                    )
                                     else -> listOf(
                                         DockToolSpec(
                                             id = "dock_photo",

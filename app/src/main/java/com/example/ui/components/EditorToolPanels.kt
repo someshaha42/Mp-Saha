@@ -152,6 +152,7 @@ import com.example.model.ImageLayer
 import com.example.model.TextLayer
 import com.example.model.flipH
 import com.example.model.flipV
+import com.example.ui.CanvasAlignAction
 import com.example.ui.ExportFeedbackState
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
@@ -2573,6 +2574,192 @@ fun RotateTransformPanel(
         }
     }
 }
+
+@Composable
+fun PositionToolPanel(
+    selectedLayer: EditorLayer?,
+    onAlign: (CanvasAlignAction) -> Unit
+) {
+    val enabled = selectedLayer != null && !selectedLayer.locked
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PositionAlignCircleButton(
+                action = CanvasAlignAction.LEFT,
+                contentDescription = "Align Left",
+                testTag = "position_align_left",
+                enabled = enabled,
+                onClick = { onAlign(CanvasAlignAction.LEFT) }
+            )
+            PositionAlignCircleButton(
+                action = CanvasAlignAction.CENTER_X,
+                contentDescription = "Align Horizontal Center",
+                testTag = "position_align_center_x",
+                enabled = enabled,
+                onClick = { onAlign(CanvasAlignAction.CENTER_X) }
+            )
+            PositionAlignCircleButton(
+                action = CanvasAlignAction.RIGHT,
+                contentDescription = "Align Right",
+                testTag = "position_align_right",
+                enabled = enabled,
+                onClick = { onAlign(CanvasAlignAction.RIGHT) }
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PositionAlignCircleButton(
+                action = CanvasAlignAction.TOP,
+                contentDescription = "Align Top",
+                testTag = "position_align_top",
+                enabled = enabled,
+                onClick = { onAlign(CanvasAlignAction.TOP) }
+            )
+            PositionAlignCircleButton(
+                action = CanvasAlignAction.CENTER_Y,
+                contentDescription = "Align Vertical Center",
+                testTag = "position_align_center_y",
+                enabled = enabled,
+                onClick = { onAlign(CanvasAlignAction.CENTER_Y) }
+            )
+            PositionAlignCircleButton(
+                action = CanvasAlignAction.BOTTOM,
+                contentDescription = "Align Bottom",
+                testTag = "position_align_bottom",
+                enabled = enabled,
+                onClick = { onAlign(CanvasAlignAction.BOTTOM) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PositionAlignCircleButton(
+    action: CanvasAlignAction,
+    contentDescription: String,
+    testTag: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val iconTint = if (enabled) Color(0xFF0A84FF) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        tonalElevation = 1.dp,
+        shadowElevation = 1.dp,
+        modifier = Modifier
+            .size(56.dp)
+            .clip(CircleShape)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
+                shape = CircleShape
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { this.contentDescription = contentDescription }
+            .testTag(testTag)
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(26.dp)) {
+                val w = size.width
+                val h = size.height
+                val strokePx = 2.4.dp.toPx()
+                val headPx = 4.8.dp.toPx()
+
+                fun drawArrowH(xStart: Float, xTip: Float, y: Float) {
+                    drawLine(
+                        color = iconTint,
+                        start = Offset(xStart, y),
+                        end = Offset(xTip, y),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round
+                    )
+                    val dir = if (xTip > xStart) -1f else 1f
+                    val path = Path().apply {
+                        moveTo(xTip + dir * headPx, y - headPx * 0.85f)
+                        lineTo(xTip, y)
+                        lineTo(xTip + dir * headPx, y + headPx * 0.85f)
+                    }
+                    drawPath(
+                        path = path,
+                        color = iconTint,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+
+                fun drawArrowV(x: Float, yStart: Float, yTip: Float) {
+                    drawLine(
+                        color = iconTint,
+                        start = Offset(x, yStart),
+                        end = Offset(x, yTip),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round
+                    )
+                    val dir = if (yTip > yStart) -1f else 1f
+                    val path = Path().apply {
+                        moveTo(x - headPx * 0.85f, yTip + dir * headPx)
+                        lineTo(x, yTip)
+                        lineTo(x + headPx * 0.85f, yTip + dir * headPx)
+                    }
+                    drawPath(
+                        path = path,
+                        color = iconTint,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+
+                when (action) {
+                    CanvasAlignAction.LEFT -> {
+                        val barX = w * 0.14f
+                        drawLine(iconTint, Offset(barX, h * 0.16f), Offset(barX, h * 0.84f), strokePx, StrokeCap.Round)
+                        drawArrowH(w * 0.86f, barX + strokePx * 1.4f, h * 0.5f)
+                    }
+                    CanvasAlignAction.CENTER_X -> {
+                        val midX = w * 0.5f
+                        drawLine(iconTint, Offset(midX, h * 0.14f), Offset(midX, h * 0.86f), strokePx, StrokeCap.Round)
+                        drawArrowH(w * 0.06f, midX - strokePx * 1.3f, h * 0.5f)
+                        drawArrowH(w * 0.94f, midX + strokePx * 1.3f, h * 0.5f)
+                    }
+                    CanvasAlignAction.RIGHT -> {
+                        val barX = w * 0.86f
+                        drawLine(iconTint, Offset(barX, h * 0.16f), Offset(barX, h * 0.84f), strokePx, StrokeCap.Round)
+                        drawArrowH(w * 0.14f, barX - strokePx * 1.4f, h * 0.5f)
+                    }
+                    CanvasAlignAction.TOP -> {
+                        val barY = h * 0.14f
+                        drawLine(iconTint, Offset(w * 0.16f, barY), Offset(w * 0.84f, barY), strokePx, StrokeCap.Round)
+                        drawArrowV(w * 0.5f, h * 0.86f, barY + strokePx * 1.4f)
+                    }
+                    CanvasAlignAction.CENTER_Y -> {
+                        val midY = h * 0.5f
+                        drawLine(iconTint, Offset(w * 0.14f, midY), Offset(w * 0.86f, midY), strokePx, StrokeCap.Round)
+                        drawArrowV(w * 0.5f, h * 0.06f, midY - strokePx * 1.3f)
+                        drawArrowV(w * 0.5f, h * 0.94f, midY + strokePx * 1.3f)
+                    }
+                    CanvasAlignAction.BOTTOM -> {
+                        val barY = h * 0.86f
+                        drawLine(iconTint, Offset(w * 0.16f, barY), Offset(w * 0.84f, barY), strokePx, StrokeCap.Round)
+                        drawArrowV(w * 0.5f, h * 0.14f, barY - strokePx * 1.4f)
+                    }
+                }
+            }
+        }
+    }
+}
+
 
 
 

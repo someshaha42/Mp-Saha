@@ -215,6 +215,66 @@ class FontRenderEngine(private val context: Context) {
         }
     }
 
+    private data class TightInkBounds(
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float
+    ) {
+        val width: Float get() = (right - left).coerceAtLeast(4f)
+        val height: Float get() = (bottom - top).coerceAtLeast(4f)
+        val centerX: Float get() = (left + right) * 0.5f
+        val centerY: Float get() = (top + bottom) * 0.5f
+    }
+
+    private fun computeTightLayoutInkBounds(
+        layout: StaticLayout,
+        paint: TextPaint,
+        rawText: String,
+        letterSpacing: Float,
+        effectiveFontSizePx: Float
+    ): TightInkBounds {
+        val lineCount = layout.lineCount.coerceAtLeast(1)
+        val trailingGap = if (letterSpacing > 0f) letterSpacing * effectiveFontSizePx else 0f
+        var minLeft = Float.POSITIVE_INFINITY
+        var maxRight = Float.NEGATIVE_INFINITY
+        var firstNonEmptyLine: Int? = null
+        var lastNonEmptyLine: Int? = null
+
+        for (i in 0 until layout.lineCount) {
+            val start = layout.getLineStart(i).coerceIn(0, rawText.length)
+            val visEnd = layout.getLineVisibleEnd(i).coerceIn(start, rawText.length)
+            if (visEnd > start) {
+                val lLeft = layout.getLineLeft(i)
+                val lMax = layout.getLineMax(i)
+                val lRight = (lLeft + lMax - trailingGap).coerceAtLeast(lLeft + 2f)
+                if (lLeft < minLeft) minLeft = lLeft
+                if (lRight > maxRight) maxRight = lRight
+                if (firstNonEmptyLine == null) firstNonEmptyLine = i
+                lastNonEmptyLine = i
+            }
+        }
+
+        if (!minLeft.isFinite() || !maxRight.isFinite()) {
+            val fallbackW = (0 until layout.lineCount).maxOfOrNull { layout.getLineWidth(it) } ?: 20f
+            minLeft = 0f
+            maxRight = fallbackW.coerceAtLeast(4f)
+        }
+
+        val fm = paint.fontMetrics
+        val topIdx = (firstNonEmptyLine ?: 0).coerceIn(0, lineCount - 1)
+        val botIdx = (lastNonEmptyLine ?: (lineCount - 1)).coerceIn(topIdx, lineCount - 1)
+        val inkTop = layout.getLineBaseline(topIdx) + fm.ascent
+        val inkBottom = (layout.getLineBaseline(botIdx) + fm.descent).coerceAtLeast(inkTop + 4f)
+
+        return TightInkBounds(
+            left = minLeft,
+            top = inkTop,
+            right = maxRight,
+            bottom = inkBottom
+        )
+    }
+
     fun measureTextLayerBounds(
         layer: TextLayer,
         effectiveFontSizePx: Float,
@@ -227,8 +287,9 @@ class FontRenderEngine(private val context: Context) {
         val isPureColorEmojiFont = meta?.classification == FontClassification.COLOR_EMOJI
         val layerAlpha = (layer.opacity * 255f).roundToInt().coerceIn(0, 255)
         val paint = createTextPaint(layer, effectiveFontSizePx, isPureColorEmojiFont)
+        val rawSample = layer.text.ifEmpty { " " }
         val styled = buildStyledSpannable(
-            text = layer.text.ifEmpty { " " },
+            text = rawSample,
             layerFontId = layer.fontId,
             layerAlpha = layerAlpha,
             emojiSourceMode = emojiSourceMode,
@@ -248,7 +309,13 @@ class FontRenderEngine(private val context: Context) {
             .setLineSpacing(0f, layer.lineSpacingMultiplier)
             .setIncludePad(false)
             .build()
-        val lineMaxW = (0 until layout.lineCount).maxOfOrNull { layout.getLineWidth(it) } ?: 20f
+        val ink = computeTightLayoutInkBounds(
+            layout = layout,
+            paint = paint,
+            rawText = rawSample,
+            letterSpacing = layer.letterSpacing,
+            effectiveFontSizePx = effectiveFontSizePx
+        )
         val scaleRatio = (effectiveFontSizePx / 36f).coerceAtLeast(0.25f)
         val strokeAllow = if (layer.strokeWidth > 0f) (layer.strokeWidth * scaleRatio).coerceAtMost(24f) else 0f
         val accent = layer.accent
@@ -265,16 +332,13 @@ class FontRenderEngine(private val context: Context) {
             LayerAccentMode.NONE -> 0f
         }
         val presetPad = PresetStyleRenderer.measureExtraPadPx(layer.preset, scaleRatio)
-        val padH = (if (layer.bgPillEnabled) effectiveFontSizePx * 0.55f else effectiveFontSizePx * 0.12f) + strokeAllow + accentH + presetPad
-        val padV = (if (layer.bgPillEnabled) effectiveFontSizePx * 0.35f else effectiveFontSizePx * 0.08f) + strokeAllow + accentV + presetPad
-        val measuredW = if (clampedExactW != null) {
-            maxOf(clampedExactW, lineMaxW + padH * 0.5f).coerceIn(24f, maxWidthPx.coerceAtLeast(24f))
-        } else {
-            (lineMaxW + padH).coerceIn(24f, maxWidthPx.coerceAtLeast(24f))
-        }
+        val italicAllow = if (layer.isItalic) effectiveFontSizePx * 0.12f else 0f
+        val padH = (if (layer.bgPillEnabled) effectiveFontSizePx * 0.44f else effectiveFontSizePx * 0.025f) + italicAllow + strokeAllow + accentH + presetPad
+        val padV = (if (layer.bgPillEnabled) effectiveFontSizePx * 0.26f else effectiveFontSizePx * 0.015f) + strokeAllow + accentV + presetPad
+        val measuredW = (ink.width + padH).coerceIn(24f, maxWidthPx.coerceAtLeast(24f))
         return MeasuredTextBounds(
             widthPx = measuredW,
-            heightPx = (layout.height + padV).coerceAtLeast(24f)
+            heightPx = (ink.height + padV).coerceAtLeast(24f)
         )
     }
 
@@ -314,28 +378,28 @@ class FontRenderEngine(private val context: Context) {
             .obtain(styledText, 0, styledText.length, textPaint, layoutWidth)
             .setAlignment(alignment)
             .setLineSpacing(0f, layer.lineSpacingMultiplier)
-            .setIncludePad(true)
+            .setIncludePad(false)
             .build()
 
-        val textW = (0 until staticLayout.lineCount).maxOfOrNull { staticLayout.getLineWidth(it) } ?: 60f
-        val textH = staticLayout.height.toFloat()
+        val ink = computeTightLayoutInkBounds(
+            layout = staticLayout,
+            paint = textPaint,
+            rawText = layer.text,
+            letterSpacing = layer.letterSpacing,
+            effectiveFontSizePx = effectiveFontSizePx
+        )
 
         canvas.save()
-        canvas.translate(-layoutWidth / 2f, -textH / 2f)
+        canvas.translate(-ink.centerX, -ink.centerY)
 
         if (layer.bgPillEnabled) {
-            val padX = effectiveFontSizePx * 0.45f
-            val padY = effectiveFontSizePx * 0.25f
-            val left = when (layer.align) {
-                TextAlignOption.LEFT -> -padX
-                TextAlignOption.CENTER -> (layoutWidth - textW) / 2f - padX
-                TextAlignOption.RIGHT -> (layoutWidth - textW) - padX
-            }
+            val padX = effectiveFontSizePx * 0.25f
+            val padY = effectiveFontSizePx * 0.15f
             val pillRect = android.graphics.RectF(
-                left,
-                -padY,
-                left + textW + padX * 2f,
-                textH + padY
+                ink.left - padX,
+                ink.top - padY,
+                ink.right + padX,
+                ink.bottom + padY
             )
             val pillColorInt = layer.bgPillColorArgb.toInt()
             val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -375,7 +439,8 @@ class FontRenderEngine(private val context: Context) {
             val glowLayout = StaticLayout.Builder
                 .obtain(styledText, 0, styledText.length, glowPaint, layoutWidth)
                 .setAlignment(alignment)
-                .setIncludePad(true)
+                .setLineSpacing(0f, layer.lineSpacingMultiplier)
+                .setIncludePad(false)
                 .build()
             glowLayout.draw(canvas)
         }
@@ -401,7 +466,8 @@ class FontRenderEngine(private val context: Context) {
             val strokeLayout = StaticLayout.Builder
                 .obtain(strokeText, 0, strokeText.length, strokePaint, layoutWidth)
                 .setAlignment(alignment)
-                .setIncludePad(true)
+                .setLineSpacing(0f, layer.lineSpacingMultiplier)
+                .setIncludePad(false)
                 .build()
             strokeLayout.draw(canvas)
         }
@@ -436,7 +502,8 @@ class FontRenderEngine(private val context: Context) {
                     StaticLayout.Builder
                         .obtain(outText, 0, outText.length, outPaint, layoutWidth)
                         .setAlignment(alignment)
-                        .setIncludePad(true)
+                        .setLineSpacing(0f, layer.lineSpacingMultiplier)
+                        .setIncludePad(false)
                         .build()
                         .draw(canvas)
                 }
@@ -462,7 +529,8 @@ class FontRenderEngine(private val context: Context) {
                     StaticLayout.Builder
                         .obtain(revStrokeText, 0, revStrokeText.length, outPaint, layoutWidth)
                         .setAlignment(alignment)
-                        .setIncludePad(true)
+                        .setLineSpacing(0f, layer.lineSpacingMultiplier)
+                        .setIncludePad(false)
                         .build()
                         .draw(canvas)
 
@@ -475,19 +543,20 @@ class FontRenderEngine(private val context: Context) {
                     StaticLayout.Builder
                         .obtain(styledText, 0, styledText.length, revFillPaint, layoutWidth)
                         .setAlignment(alignment)
-                        .setIncludePad(true)
+                        .setLineSpacing(0f, layer.lineSpacingMultiplier)
+                        .setIncludePad(false)
                         .build()
                         .draw(canvas)
                 }
                 LayerAccentMode.BACKGROUND -> {
                     val padPx = (accent.bgPadding * scaleRatio).coerceIn(2f, 120f)
                     val cornerPx = (accent.bgCornerRadius * scaleRatio).coerceAtLeast(0f)
-                    val bgLeft = when (layer.align) {
-                        TextAlignOption.LEFT -> -padPx
-                        TextAlignOption.CENTER -> (layoutWidth - textW) / 2f - padPx
-                        TextAlignOption.RIGHT -> (layoutWidth - textW) - padPx
-                    }
-                    val bgRect = RectF(bgLeft, -padPx * 0.55f, bgLeft + textW + padPx * 2f, textH + padPx * 0.55f)
+                    val bgRect = RectF(
+                        ink.left - padPx,
+                        ink.top - padPx * 0.55f,
+                        ink.right + padPx,
+                        ink.bottom + padPx * 0.55f
+                    )
                     val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = accentColorInt
                         alpha = accentAlpha
@@ -499,23 +568,17 @@ class FontRenderEngine(private val context: Context) {
                     val padX = (accent.bgPadding * scaleRatio).coerceIn(2f, 120f)
                     val padY = (padX * 0.48f).coerceIn(2f, 70f)
                     val cornerPx = (accent.bgCornerRadius * scaleRatio).coerceAtLeast(0f)
+                    val trailingGap = if (layer.letterSpacing > 0f) layer.letterSpacing * effectiveFontSizePx else 0f
 
                     val lineRects = mutableListOf<RectF>()
                     for (i in 0 until staticLayout.lineCount) {
                         val startIdx = staticLayout.getLineStart(i).coerceIn(0, layer.text.length)
                         val endIdx = staticLayout.getLineEnd(i).coerceIn(startIdx, layer.text.length)
                         if (layer.text.substring(startIdx, endIdx).isBlank()) continue
-                        val contentW = staticLayout.getLineMax(i).coerceAtLeast(4f)
+                        val contentW = (staticLayout.getLineMax(i) - trailingGap).coerceAtLeast(4f)
                         val rawL = staticLayout.getLineLeft(i)
-                        val rawR = staticLayout.getLineRight(i)
-                        val (cl, cr) = when (layer.align) {
-                            TextAlignOption.LEFT -> rawL to (rawL + contentW)
-                            TextAlignOption.RIGHT -> (rawR - contentW) to rawR
-                            TextAlignOption.CENTER -> {
-                                val mid = (rawL + rawR) * 0.5f
-                                (mid - contentW * 0.5f) to (mid + contentW * 0.5f)
-                            }
-                        }
+                        val cl = rawL
+                        val cr = rawL + contentW
                         val lt = staticLayout.getLineTop(i).toFloat()
                         val lb = staticLayout.getLineBottom(i).toFloat()
                         lineRects.add(RectF(cl - padX, lt - padY, cr + padX, lb + padY))
@@ -553,13 +616,8 @@ class FontRenderEngine(private val context: Context) {
                         }
                     }
                     if (lineRects.isEmpty()) {
-                        val fallbackLeft = when (layer.align) {
-                            TextAlignOption.LEFT -> -padX
-                            TextAlignOption.CENTER -> (layoutWidth - textW) / 2f - padX
-                            TextAlignOption.RIGHT -> (layoutWidth - textW) - padX
-                        }
                         unionPath.addRect(
-                            RectF(fallbackLeft, -padY, fallbackLeft + textW + padX * 2f, textH + padY),
+                            RectF(ink.left - padX, ink.top - padY, ink.right + padX, ink.bottom + padY),
                             android.graphics.Path.Direction.CW
                         )
                     }
@@ -582,7 +640,8 @@ class FontRenderEngine(private val context: Context) {
                     StaticLayout.Builder
                         .obtain(styledText, 0, styledText.length, fgPaint, layoutWidth)
                         .setAlignment(alignment)
-                        .setIncludePad(true)
+                        .setLineSpacing(0f, layer.lineSpacingMultiplier)
+                        .setIncludePad(false)
                         .build()
                         .draw(canvas)
                 }
@@ -599,7 +658,8 @@ class FontRenderEngine(private val context: Context) {
                     val shLayout = StaticLayout.Builder
                         .obtain(styledText, 0, styledText.length, shPaint, layoutWidth)
                         .setAlignment(alignment)
-                        .setIncludePad(true)
+                        .setLineSpacing(0f, layer.lineSpacingMultiplier)
+                        .setIncludePad(false)
                         .build()
                     canvas.save()
                     canvas.translate(distPx * 0.55f, distPx * 0.75f)
