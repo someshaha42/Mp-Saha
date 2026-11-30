@@ -54,8 +54,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sign
 import kotlin.math.sin
 
 sealed interface ExportFeedbackState {
@@ -101,6 +103,15 @@ data class TransformLockState(
     val zoomLocked: Boolean = false,
     val rotationLocked: Boolean = false,
     val positionLocked: Boolean = false
+)
+
+data class CanvasSnapGuidesState(
+    val isTransforming: Boolean = false,
+    val verticalCenterSnapped: Boolean = false,
+    val horizontalCenterSnapped: Boolean = false,
+    val rotationSnappedDeg: Float? = null,
+    val snappedLayerOffsetXNorm: Float = 0f,
+    val snappedLayerOffsetYNorm: Float = 0f
 )
 
 data class PendingImportPhoto(
@@ -237,6 +248,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _transformLocks = MutableStateFlow(TransformLockState())
     val transformLocks: StateFlow<TransformLockState> = _transformLocks.asStateFlow()
+
+    private val _snapGuides = MutableStateFlow(CanvasSnapGuidesState())
+    val snapGuides: StateFlow<CanvasSnapGuidesState> = _snapGuides.asStateFlow()
+
+    private var snapXLocked = false
+    private var snapXEscape = 0f
+    private var snapYLocked = false
+    private var snapYEscape = 0f
+    private var snapRotTarget: Float? = null
+    private var snapRotEscape = 0f
 
     private val _pendingCropQueue = MutableStateFlow<List<PendingImportPhoto>>(emptyList())
     val pendingCropQueue: StateFlow<List<PendingImportPhoto>> = _pendingCropQueue.asStateFlow()
@@ -771,13 +792,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         return out
     }
 
+    private fun resetSnapDetents() {
+        snapXLocked = false
+        snapXEscape = 0f
+        snapYLocked = false
+        snapYEscape = 0f
+        snapRotTarget = null
+        snapRotEscape = 0f
+        _snapGuides.value = CanvasSnapGuidesState()
+    }
+
     fun beginTransformTransaction() {
         if (activeTransactionBaseline == null) {
             activeTransactionBaseline = _document.value
+            resetSnapDetents()
         }
     }
 
     fun endTransformTransaction() {
+        resetSnapDetents()
         val baseline = activeTransactionBaseline ?: return
         activeTransactionBaseline = null
         val current = _document.value
@@ -1472,20 +1505,146 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (targetLayer.locked) return
 
         beginTransformTransaction()
+
+        val posSnapEnterNorm = 0.016f
+        val posSnapReleaseNorm = 0.045f
+        val rotSnapEnterDeg = 3.5f
+        val rotSnapReleaseDeg = 9.5f
+
+        var updatedLayerOffsetX = targetLayer.offsetXNorm
+        var updatedLayerOffsetY = targetLayer.offsetYNorm
+        val isMovingPos = effDx != 0f || effDy != 0f
+        val isRotating = effRotDelta != 0f
+
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, layerId) { layer ->
                 if (!layer.locked) {
+                    val nextX = if (effDx != 0f || (snapXLocked && effDy != 0f)) {
+                        if (snapXLocked) {
+                            snapXEscape += effDx
+                            if (abs(snapXEscape) >= posSnapReleaseNorm) {
+                                val breakSign = sign(snapXEscape).let { if (it == 0f) 1f else it }
+                                snapXLocked = false
+                                snapXEscape = 0f
+                                (breakSign * (posSnapEnterNorm + 0.004f)).coerceIn(-0.98f, 0.98f)
+                            } else {
+                                0f
+                            }
+                        } else {
+                            val rawX = (layer.offsetXNorm + effDx).coerceIn(-0.98f, 0.98f)
+                            val crossedZero = ((layer.offsetXNorm < 0f && rawX >= 0f) || (layer.offsetXNorm > 0f && rawX <= 0f)) && abs(effDx) < 0.08f
+                            if (abs(rawX) <= posSnapEnterNorm || crossedZero) {
+                                snapXLocked = true
+                                snapXEscape = 0f
+                                0f
+                            } else {
+                                rawX
+                            }
+                        }
+                    } else {
+                        layer.offsetXNorm
+                    }
+
+                    val nextY = if (effDy != 0f || (snapYLocked && effDx != 0f)) {
+                        if (snapYLocked) {
+                            snapYEscape += effDy
+                            if (abs(snapYEscape) >= posSnapReleaseNorm) {
+                                val breakSign = sign(snapYEscape).let { if (it == 0f) 1f else it }
+                                snapYLocked = false
+                                snapYEscape = 0f
+                                (breakSign * (posSnapEnterNorm + 0.004f)).coerceIn(-0.98f, 0.98f)
+                            } else {
+                                0f
+                            }
+                        } else {
+                            val rawY = (layer.offsetYNorm + effDy).coerceIn(-0.98f, 0.98f)
+                            val crossedZero = ((layer.offsetYNorm < 0f && rawY >= 0f) || (layer.offsetYNorm > 0f && rawY <= 0f)) && abs(effDy) < 0.08f
+                            if (abs(rawY) <= posSnapEnterNorm || crossedZero) {
+                                snapYLocked = true
+                                snapYEscape = 0f
+                                0f
+                            } else {
+                                rawY
+                            }
+                        }
+                    } else {
+                        layer.offsetYNorm
+                    }
+
+                    val nextRot = if (effRotDelta != 0f) {
+                        val currentSnap = snapRotTarget
+                        if (currentSnap != null) {
+                            snapRotEscape += effRotDelta
+                            if (abs(snapRotEscape) >= rotSnapReleaseDeg) {
+                                val breakSign = sign(snapRotEscape).let { if (it == 0f) 1f else it }
+                                snapRotTarget = null
+                                snapRotEscape = 0f
+                                normalizeAngle180(currentSnap + breakSign * (rotSnapEnterDeg + 1.0f))
+                            } else {
+                                currentSnap
+                            }
+                        } else {
+                            val prevNorm = normalizeAngle180(layer.rotationDeg)
+                            val rawNorm = normalizeAngle180(layer.rotationDeg + effRotDelta)
+                            val cardinals = floatArrayOf(0f, 90f, -90f, 180f)
+                            var matchedTarget: Float? = null
+                            for (target in cardinals) {
+                                val diffRaw = shortestAngleDiffDeg(rawNorm, target)
+                                val diffPrev = shortestAngleDiffDeg(prevNorm, target)
+                                val crossed = abs(effRotDelta) < 12f &&
+                                    ((diffPrev < 0f && diffRaw >= 0f) || (diffPrev > 0f && diffRaw <= 0f)) &&
+                                    abs(diffPrev) < 16f && abs(diffRaw) < 16f
+                                if (abs(diffRaw) <= rotSnapEnterDeg || crossed) {
+                                    matchedTarget = target
+                                    break
+                                }
+                            }
+                            if (matchedTarget != null) {
+                                snapRotTarget = matchedTarget
+                                snapRotEscape = 0f
+                                matchedTarget
+                            } else {
+                                rawNorm
+                            }
+                        }
+                    } else {
+                        layer.rotationDeg
+                    }
+
+                    updatedLayerOffsetX = nextX
+                    updatedLayerOffsetY = nextY
+
                     layer.withBaseTransform(
-                        offsetXNorm = (layer.offsetXNorm + effDx).coerceIn(-0.98f, 0.98f),
-                        offsetYNorm = (layer.offsetYNorm + effDy).coerceIn(-0.98f, 0.98f),
+                        offsetXNorm = nextX,
+                        offsetYNorm = nextY,
                         scale = (layer.scale * effScaleFactor).coerceIn(0.05f, 100f),
                         stretchX = (layer.stretchX * effStretchX).coerceIn(0.15f, 8f),
                         stretchY = (layer.stretchY * effStretchY).coerceIn(0.15f, 8f),
-                        rotationDeg = (layer.rotationDeg + effRotDelta) % 360f
+                        rotationDeg = nextRot
                     )
                 } else layer
             }
         )
+
+        _snapGuides.value = CanvasSnapGuidesState(
+            isTransforming = isMovingPos || isRotating,
+            verticalCenterSnapped = isMovingPos && snapXLocked,
+            horizontalCenterSnapped = isMovingPos && snapYLocked,
+            rotationSnappedDeg = if (isRotating) snapRotTarget else null,
+            snappedLayerOffsetXNorm = updatedLayerOffsetX,
+            snappedLayerOffsetYNorm = updatedLayerOffsetY
+        )
+    }
+
+    private fun normalizeAngle180(deg: Float): Float {
+        var a = deg % 360f
+        if (a >= 180f) a -= 360f
+        if (a < -180f) a += 360f
+        return a
+    }
+
+    private fun shortestAngleDiffDeg(angle: Float, target: Float): Float {
+        return normalizeAngle180(angle - target)
     }
 
     fun transformLayerAnchoredStretch(

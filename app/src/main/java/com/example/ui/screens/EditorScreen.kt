@@ -212,6 +212,7 @@ fun EditorScreen(
     val selectedFontId by viewModel.selectedFontId.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val transformLocks by viewModel.transformLocks.collectAsStateWithLifecycle()
+    val snapGuides by viewModel.snapGuides.collectAsStateWithLifecycle()
     val pendingCropQueue by viewModel.pendingCropQueue.collectAsStateWithLifecycle()
     val isCornerPinAddPointMode by viewModel.isCornerPinAddPointMode.collectAsStateWithLifecycle()
     val isEditingFillMedia by viewModel.isEditingFillMedia.collectAsStateWithLifecycle()
@@ -461,7 +462,7 @@ fun EditorScreen(
                     HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
 
                     // Row 2: Original-Size Top Action Bar:
-                    // Delete | Corner Pin | 3D | Filter | Crop | S | Z | R | P Locks
+                    // Delete | Corner Pin | 3D | Crop | Stretch Lock
                     val hasSelection = selectedLayer != null
                     val topControls = listOf(
                         TopBarControlSpec.Action(
@@ -493,16 +494,6 @@ fun EditorScreen(
                             onClick = { viewModel.openToolDrawer(ToolDrawerTab.THREE_D) }
                         ),
                         TopBarControlSpec.Action(
-                            id = "top_filter",
-                            icon = Icons.Rounded.AutoAwesome,
-                            label = "Filter",
-                            enabled = hasSelection,
-                            highlighted = activeToolDrawer == ToolDrawerTab.FILTER,
-                            highlightColor = StudioAmber,
-                            tag = "top_tool_filter",
-                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.FILTER) }
-                        ),
-                        TopBarControlSpec.Action(
                             id = "top_crop",
                             icon = Icons.Rounded.Crop,
                             label = "Crop",
@@ -519,30 +510,6 @@ fun EditorScreen(
                             isLocked = transformLocks.stretchLocked,
                             tag = "top_lock_stretch_button",
                             onClick = { viewModel.toggleStretchLock() }
-                        ),
-                        TopBarControlSpec.Lock(
-                            id = "top_lock_z",
-                            shortCode = "Z",
-                            label = "Zoom",
-                            isLocked = transformLocks.zoomLocked,
-                            tag = "top_lock_zoom_button",
-                            onClick = { viewModel.toggleZoomLock() }
-                        ),
-                        TopBarControlSpec.Lock(
-                            id = "top_lock_r",
-                            shortCode = "R",
-                            label = "Rotate",
-                            isLocked = transformLocks.rotationLocked,
-                            tag = "top_lock_rotation_button",
-                            onClick = { viewModel.toggleRotationLock() }
-                        ),
-                        TopBarControlSpec.Lock(
-                            id = "top_lock_p",
-                            shortCode = "P",
-                            label = "Move",
-                            isLocked = transformLocks.positionLocked,
-                            tag = "top_lock_position_button",
-                            onClick = { viewModel.togglePositionLock() }
                         )
                     ).filter { it.id !in settings.hiddenTabIds }
 
@@ -696,6 +663,7 @@ fun EditorScreen(
                         isCreatorViewActive = isCreatorViewActive,
                         creatorViewMaskColorArgb = settings.creatorViewColorArgb,
                         transformLocks = transformLocks,
+                        snapGuides = snapGuides,
                         canvasZoom = canvasZoom,
                         canvasPan = canvasPan,
                         isEyedropperActive = isEyedropperActive,
@@ -1047,14 +1015,6 @@ fun EditorScreen(
                                             selected = activeToolDrawer == ToolDrawerTab.LINE_SPACING,
                                             tag = "bottom_tool_line_spacing",
                                             onClick = { viewModel.openToolDrawer(ToolDrawerTab.LINE_SPACING) }
-                                        ),
-                                        DockToolSpec(
-                                            id = "dock_rotate",
-                                            icon = Icons.AutoMirrored.Rounded.RotateRight,
-                                            label = "Rotate",
-                                            selected = activeToolDrawer == ToolDrawerTab.ROTATE,
-                                            tag = "bottom_tool_rotate",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.ROTATE) }
                                         )
                                     )
                                     isPhotoSelected -> listOf(
@@ -1076,26 +1036,9 @@ fun EditorScreen(
                                                 viewModel.ensureImageLayerSelectedForAdjust()
                                                 viewModel.openToolDrawer(ToolDrawerTab.ADJUST)
                                             }
-                                        ),
-                                        DockToolSpec(
-                                            id = "dock_rotate",
-                                            icon = Icons.AutoMirrored.Rounded.RotateRight,
-                                            label = "Rotate",
-                                            selected = activeToolDrawer == ToolDrawerTab.ROTATE,
-                                            tag = "bottom_tool_rotate",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.ROTATE) }
                                         )
                                     )
-                                    selectedLayer is GroupLayer -> listOf(
-                                        DockToolSpec(
-                                            id = "dock_rotate",
-                                            icon = Icons.AutoMirrored.Rounded.RotateRight,
-                                            label = "Rotate",
-                                            selected = activeToolDrawer == ToolDrawerTab.ROTATE,
-                                            tag = "bottom_tool_rotate",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.ROTATE) }
-                                        )
-                                    )
+                                    selectedLayer is GroupLayer -> emptyList()
                                     else -> listOf(
                                         DockToolSpec(
                                             id = "dock_photo",

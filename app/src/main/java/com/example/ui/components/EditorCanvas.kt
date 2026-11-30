@@ -45,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,7 +79,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -96,6 +99,7 @@ import com.example.model.ImageLayer
 import com.example.model.LayerBlendMode
 import com.example.model.ProjectDocument
 import com.example.model.TextLayer
+import com.example.ui.CanvasSnapGuidesState
 import com.example.ui.StudioViewModel
 import com.example.ui.TransformLockState
 import com.example.ui.theme.CheckerDark1
@@ -128,6 +132,7 @@ fun EditorCanvasViewport(
     isCreatorViewActive: Boolean = false,
     creatorViewMaskColorArgb: Long = 0xFF00FF00L,
     transformLocks: TransformLockState = TransformLockState(),
+    snapGuides: CanvasSnapGuidesState = CanvasSnapGuidesState(),
     canvasZoom: Float,
     canvasPan: Pair<Float, Float>,
     isEyedropperActive: Boolean,
@@ -194,6 +199,23 @@ fun EditorCanvasViewport(
     val liveLocks by rememberUpdatedState(transformLocks)
     val liveEditingFillMedia by rememberUpdatedState(isEditingFillMedia)
     val liveCornerPinMode by rememberUpdatedState(isCornerPinMode)
+    val haptic = LocalHapticFeedback.current
+
+    LaunchedEffect(snapGuides.verticalCenterSnapped) {
+        if (snapGuides.verticalCenterSnapped && !isPreviewMirror) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+    LaunchedEffect(snapGuides.horizontalCenterSnapped) {
+        if (snapGuides.horizontalCenterSnapped && !isPreviewMirror) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+    LaunchedEffect(snapGuides.rotationSnappedDeg) {
+        if (snapGuides.rotationSnappedDeg != null && !isPreviewMirror) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -246,12 +268,17 @@ fun EditorCanvasViewport(
                 } else if (!isEyedropperActive) {
                     val allowViewportTransform = !isCropMode && !isCornerPinMode
                     Modifier
-                        // Viewport-wide 2-finger pinch/rotate/move assist when transform editing is active
+                        // Viewport-wide 2-finger pinch/rotate/move assist with strict axis isolation
                         .pointerInput(isZoomMode, isEyedropperActive, isCropMode, isCornerPinMode) {
                             if (!allowViewportTransform) return@pointerInput
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                                 var twoFingerActive = false
+                                var activeAxis = IsolatedGestureAxis.NONE
+                                var accumZoom = 1f
+                                var accumRot = 0f
+                                var accumPan = Offset.Zero
+                                val twoFingerSlop = viewConfiguration.touchSlop.coerceAtLeast(8f) * 0.75f
                                 try {
                                     do {
                                         val event = awaitPointerEvent(pass = PointerEventPass.Initial)
@@ -261,6 +288,10 @@ fun EditorCanvasViewport(
                                         if (pressedCount >= 2 && targetId != null && targetLayer != null && !targetLayer.locked) {
                                             if (!twoFingerActive) {
                                                 twoFingerActive = true
+                                                activeAxis = IsolatedGestureAxis.NONE
+                                                accumZoom = 1f
+                                                accumRot = 0f
+                                                accumPan = Offset.Zero
                                                 onBeginTransformTransaction()
                                             }
                                             val zoom = event.calculateZoom()
@@ -270,29 +301,71 @@ fun EditorCanvasViewport(
                                             val safeW = canvasBoxWpx.coerceAtLeast(1f)
                                             val safeH = canvasBoxHpx.coerceAtLeast(1f)
                                             val locks = liveLocks
-                                            if (zoom != 1f || rot != 0f || pan != Offset.Zero) {
+
+                                            if (activeAxis == IsolatedGestureAxis.NONE) {
+                                                accumZoom *= zoom
+                                                accumRot += rot
+                                                accumPan += pan
+                                                val centroid = event.calculateCentroid(useCurrent = false).let { c ->
+                                                    if (c == Offset.Unspecified) event.calculateCentroid(useCurrent = true) else c
+                                                }
+                                                val radius = if (centroid == Offset.Unspecified) {
+                                                    0f
+                                                } else {
+                                                    event.changes.filter { it.pressed }
+                                                        .maxOfOrNull { (it.position - centroid).getDistance() } ?: 0f
+                                                }
+                                                activeAxis = classifyTwoFingerAxis(
+                                                    accumZoom = accumZoom,
+                                                    accumRot = accumRot,
+                                                    accumPan = accumPan,
+                                                    centroidRadius = radius,
+                                                    slopPx = twoFingerSlop
+                                                )
+                                                event.changes.forEach { it.consume() }
+                                            } else if (zoom != 1f || rot != 0f || pan != Offset.Zero) {
                                                 if (liveEditingFillMedia && !targetLayer.fillStyle.fillMediaUri.isNullOrBlank()) {
                                                     val span = min(safeW, safeH).coerceAtLeast(48f) * targetLayer.scale.coerceAtLeast(0.2f)
-                                                    onTransformFillMedia(
-                                                        (pan.x / safeCanvasZ) / span,
-                                                        (pan.y / safeCanvasZ) / span,
-                                                        zoom,
-                                                        rot
-                                                    )
+                                                    when (activeAxis) {
+                                                        IsolatedGestureAxis.ZOOM -> onTransformFillMedia(0f, 0f, zoom, 0f)
+                                                        IsolatedGestureAxis.ROTATE -> onTransformFillMedia(0f, 0f, 1f, rot)
+                                                        IsolatedGestureAxis.PAN -> onTransformFillMedia(
+                                                            (pan.x / safeCanvasZ) / span,
+                                                            (pan.y / safeCanvasZ) / span,
+                                                            1f,
+                                                            0f
+                                                        )
+                                                        IsolatedGestureAxis.NONE -> Unit
+                                                    }
                                                 } else {
-                                                    onTransformLayer(
-                                                        targetId,
-                                                        if (locks.positionLocked) 0f else (pan.x / safeCanvasZ) / safeW,
-                                                        if (locks.positionLocked) 0f else (pan.y / safeCanvasZ) / safeH,
-                                                        if (locks.zoomLocked) 1f else zoom,
-                                                        if (locks.rotationLocked) 0f else rot,
-                                                        1f,
-                                                        1f
-                                                    )
+                                                    when (activeAxis) {
+                                                        IsolatedGestureAxis.ZOOM -> if (!locks.zoomLocked && zoom != 1f) {
+                                                            onTransformLayer(targetId, 0f, 0f, zoom, 0f, 1f, 1f)
+                                                        }
+                                                        IsolatedGestureAxis.ROTATE -> if (!locks.rotationLocked && rot != 0f) {
+                                                            onTransformLayer(targetId, 0f, 0f, 1f, rot, 1f, 1f)
+                                                        }
+                                                        IsolatedGestureAxis.PAN -> if (!locks.positionLocked && pan != Offset.Zero) {
+                                                            onTransformLayer(
+                                                                targetId,
+                                                                (pan.x / safeCanvasZ) / safeW,
+                                                                (pan.y / safeCanvasZ) / safeH,
+                                                                1f,
+                                                                0f,
+                                                                1f,
+                                                                1f
+                                                            )
+                                                        }
+                                                        IsolatedGestureAxis.NONE -> Unit
+                                                    }
                                                 }
                                                 event.changes.forEach { it.consume() }
                                             }
                                         } else if (twoFingerActive && pressedCount < 2) {
+                                            activeAxis = IsolatedGestureAxis.NONE
+                                            accumZoom = 1f
+                                            accumRot = 0f
+                                            accumPan = Offset.Zero
                                             event.changes.forEach { it.consume() }
                                         }
                                     } while (event.changes.any { it.pressed })
@@ -553,6 +626,137 @@ fun EditorCanvasViewport(
                             onEndTransformTransaction = {},
                             onUpdateCropTransient = {},
                             onCommitCrop = {}
+                        )
+                    }
+                }
+            }
+
+            // 3. Center & Horizontal Center Alignment Guides (turn vivid Red when object snaps & pauses)
+            if (!isPreviewMirror && (snapGuides.isTransforming || snapGuides.verticalCenterSnapped || snapGuides.horizontalCenterSnapped || snapGuides.rotationSnappedDeg != null)) {
+                val snapRed = Color(0xFFFF3B30)
+                val snapGlow = Color(0xFFFF3B30).copy(alpha = 0.28f)
+                val idleGuideColor = Color.White.copy(alpha = 0.22f)
+                val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f) }
+
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("canvas_center_snap_guides")
+                ) {
+                    val cx = size.width * 0.5f
+                    val cy = size.height * 0.5f
+                    val thinStroke = 1.dp.toPx()
+                    val snapStroke = 2.dp.toPx()
+                    val glowStroke = 5.dp.toPx()
+
+                    // Vertical center guide line (always subtle during move/rotate, solid vivid Red on snap)
+                    if (snapGuides.verticalCenterSnapped) {
+                        drawLine(
+                            color = snapGlow,
+                            start = Offset(cx, 0f),
+                            end = Offset(cx, size.height),
+                            strokeWidth = glowStroke
+                        )
+                        drawLine(
+                            color = snapRed,
+                            start = Offset(cx, 0f),
+                            end = Offset(cx, size.height),
+                            strokeWidth = snapStroke
+                        )
+                    } else if (snapGuides.isTransforming) {
+                        drawLine(
+                            color = idleGuideColor,
+                            start = Offset(cx, 0f),
+                            end = Offset(cx, size.height),
+                            strokeWidth = thinStroke,
+                            pathEffect = dashEffect
+                        )
+                    }
+
+                    // Horizontal center guide line (always subtle during move/rotate, solid vivid Red on snap)
+                    if (snapGuides.horizontalCenterSnapped) {
+                        drawLine(
+                            color = snapGlow,
+                            start = Offset(0f, cy),
+                            end = Offset(size.width, cy),
+                            strokeWidth = glowStroke
+                        )
+                        drawLine(
+                            color = snapRed,
+                            start = Offset(0f, cy),
+                            end = Offset(size.width, cy),
+                            strokeWidth = snapStroke
+                        )
+                    } else if (snapGuides.isTransforming) {
+                        drawLine(
+                            color = idleGuideColor,
+                            start = Offset(0f, cy),
+                            end = Offset(size.width, cy),
+                            strokeWidth = thinStroke,
+                            pathEffect = dashEffect
+                        )
+                    }
+
+                    // Center intersection dot when both X & Y center are snapped
+                    if (snapGuides.verticalCenterSnapped && snapGuides.horizontalCenterSnapped) {
+                        drawCircle(
+                            color = snapRed,
+                            radius = 5.dp.toPx(),
+                            center = Offset(cx, cy)
+                        )
+                    }
+
+                    // Rotation alignment crosshair lines through the snapped object's center
+                    if (snapGuides.rotationSnappedDeg != null) {
+                        val objX = size.width * (0.5f + snapGuides.snappedLayerOffsetXNorm)
+                        val objY = size.height * (0.5f + snapGuides.snappedLayerOffsetYNorm)
+                        drawLine(
+                            color = snapGlow,
+                            start = Offset(objX, 0f),
+                            end = Offset(objX, size.height),
+                            strokeWidth = glowStroke
+                        )
+                        drawLine(
+                            color = snapRed,
+                            start = Offset(objX, 0f),
+                            end = Offset(objX, size.height),
+                            strokeWidth = snapStroke
+                        )
+                        drawLine(
+                            color = snapGlow,
+                            start = Offset(0f, objY),
+                            end = Offset(size.width, objY),
+                            strokeWidth = glowStroke
+                        )
+                        drawLine(
+                            color = snapRed,
+                            start = Offset(0f, objY),
+                            end = Offset(size.width, objY),
+                            strokeWidth = snapStroke
+                        )
+                        drawCircle(
+                            color = snapRed,
+                            radius = 4.5.dp.toPx(),
+                            center = Offset(objX, objY)
+                        )
+                    }
+                }
+
+                snapGuides.rotationSnappedDeg?.let { snappedDeg ->
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xFFFF3B30),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 8.dp)
+                            .testTag("rotation_snap_badge")
+                    ) {
+                        Text(
+                            text = "${snappedDeg.roundToInt()}°",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                         )
                     }
                 }
@@ -3268,9 +3472,50 @@ private suspend fun PointerInputScope.detectScaleAwareDragGestures(
     }
 }
 
+private enum class IsolatedGestureAxis {
+    NONE,
+    PAN,
+    ZOOM,
+    ROTATE
+}
+
+private fun classifyTwoFingerAxis(
+    accumZoom: Float,
+    accumRot: Float,
+    accumPan: Offset,
+    centroidRadius: Float,
+    slopPx: Float
+): IsolatedGestureAxis {
+    val zoomMotion = abs(1f - accumZoom) * centroidRadius
+    val rotMotion = abs(accumRot * PI.toFloat() / 180f) * centroidRadius
+    val panMotion = accumPan.getDistance()
+
+    if (zoomMotion > slopPx && zoomMotion >= rotMotion * 1.15f && zoomMotion >= panMotion * 0.65f) {
+        return IsolatedGestureAxis.ZOOM
+    }
+    if (rotMotion > slopPx && rotMotion >= zoomMotion * 1.15f && rotMotion >= panMotion * 0.65f) {
+        return IsolatedGestureAxis.ROTATE
+    }
+    if (panMotion > slopPx * 1.25f && zoomMotion < panMotion * 0.45f && rotMotion < panMotion * 0.45f) {
+        return IsolatedGestureAxis.PAN
+    }
+    if (maxOf(zoomMotion, rotMotion, panMotion) > slopPx * 1.8f) {
+        val weightedZoom = zoomMotion * 1.25f
+        val weightedRot = rotMotion * 1.25f
+        return when {
+            weightedZoom >= weightedRot && weightedZoom >= panMotion -> IsolatedGestureAxis.ZOOM
+            weightedRot >= weightedZoom && weightedRot >= panMotion -> IsolatedGestureAxis.ROTATE
+            else -> IsolatedGestureAxis.PAN
+        }
+    }
+    return IsolatedGestureAxis.NONE
+}
+
 /**
- * Scale-aware transform gesture detector (pan, pinch-zoom, 2-finger rotate):
- * Compensates touchSlop by effective visual scale so layers zoomed up to 100x never stall on touchSlop.
+ * Scale-aware transform gesture detector (pan, pinch-zoom, 2-finger rotate) with strict axis isolation:
+ * - 1-finger drag moves position ONLY (no zoom/rotation).
+ * - 2-finger gesture locks exclusively to Zoom, Rotate, or Pan so none leak into another.
+ * - Compensates touchSlop by effective visual scale so layers zoomed up to 100x never stall on touchSlop.
  */
 private suspend fun PointerInputScope.detectScaleAwareTransformGestures(
     effectiveScaleProvider: () -> Float,
@@ -3283,42 +3528,89 @@ private suspend fun PointerInputScope.detectScaleAwareTransformGestures(
         var zoom = 1f
         var pan = Offset.Zero
         var pastTouchSlop = false
+        var prevPressedCount = 0
+        var activeAxis = IsolatedGestureAxis.NONE
+        val twoFingerSlop = viewConfiguration.touchSlop.coerceAtLeast(8f) * 0.75f
         awaitFirstDown(requireUnconsumed = false)
         try {
             do {
                 val event = awaitPointerEvent()
                 val canceled = event.changes.any { it.isConsumed }
-                if (!canceled) {
+                val pressedCount = event.changes.count { it.pressed }
+                if (!canceled && pressedCount > 0) {
+                    if (prevPressedCount != 0 && pressedCount != prevPressedCount) {
+                        zoom = 1f
+                        rotation = 0f
+                        pan = Offset.Zero
+                        activeAxis = IsolatedGestureAxis.NONE
+                        prevPressedCount = pressedCount
+                        event.changes.forEach {
+                            if (it.positionChanged()) it.consume()
+                        }
+                        continue
+                    }
+                    prevPressedCount = pressedCount
+
                     val zoomChange = event.calculateZoom()
                     val rotationChange = event.calculateRotation()
                     val panChange = event.calculatePan()
 
-                    if (!pastTouchSlop) {
-                        zoom *= zoomChange
-                        rotation += rotationChange
-                        pan += panChange
-
-                        val centroidSize = event.calculateCentroid(useCurrent = false).let { c ->
-                            if (c == Offset.Unspecified) 0f
-                            else event.changes.filter { it.pressed }.maxOfOrNull { (it.position - c).getDistance() } ?: 0f
+                    if (pressedCount == 1) {
+                        if (!pastTouchSlop) {
+                            pan += panChange
+                            val scale = effectiveScaleProvider().coerceAtLeast(1f)
+                            val touchSlop = (viewConfiguration.touchSlop / scale).coerceIn(0.25f, viewConfiguration.touchSlop)
+                            if (pan.getDistance() > touchSlop) {
+                                pastTouchSlop = true
+                                activeAxis = IsolatedGestureAxis.PAN
+                                onGestureStart()
+                            }
+                        } else {
+                            activeAxis = IsolatedGestureAxis.PAN
                         }
-                        val zoomMotion = abs(1 - zoom) * centroidSize
-                        val rotationMotion = abs(rotation * PI.toFloat() * centroidSize / 180f)
-                        val panMotion = pan.getDistance()
-                        val scale = effectiveScaleProvider().coerceAtLeast(1f)
-                        val touchSlop = (viewConfiguration.touchSlop / scale).coerceIn(0.25f, viewConfiguration.touchSlop)
-
-                        if (zoomMotion > touchSlop || rotationMotion > touchSlop || panMotion > touchSlop) {
-                            pastTouchSlop = true
-                            onGestureStart()
+                        if (pastTouchSlop && panChange != Offset.Zero) {
+                            val centroid = event.calculateCentroid(useCurrent = true)
+                            onGesture(centroid, panChange, 1f, 0f)
+                        }
+                    } else {
+                        if (activeAxis == IsolatedGestureAxis.NONE) {
+                            zoom *= zoomChange
+                            rotation += rotationChange
+                            pan += panChange
+                            val centroidSize = event.calculateCentroid(useCurrent = false).let { c ->
+                                val fallback = if (c == Offset.Unspecified) event.calculateCentroid(useCurrent = true) else c
+                                if (fallback == Offset.Unspecified) 0f
+                                else event.changes.filter { it.pressed }.maxOfOrNull { (it.position - fallback).getDistance() } ?: 0f
+                            }
+                            activeAxis = classifyTwoFingerAxis(
+                                accumZoom = zoom,
+                                accumRot = rotation,
+                                accumPan = pan,
+                                centroidRadius = centroidSize,
+                                slopPx = twoFingerSlop
+                            )
+                            if (activeAxis != IsolatedGestureAxis.NONE && !pastTouchSlop) {
+                                pastTouchSlop = true
+                                onGestureStart()
+                            }
+                        } else {
+                            val centroid = event.calculateCentroid(useCurrent = true)
+                            when (activeAxis) {
+                                IsolatedGestureAxis.ZOOM -> if (zoomChange != 1f) {
+                                    onGesture(centroid, Offset.Zero, zoomChange, 0f)
+                                }
+                                IsolatedGestureAxis.ROTATE -> if (rotationChange != 0f) {
+                                    onGesture(centroid, Offset.Zero, 1f, rotationChange)
+                                }
+                                IsolatedGestureAxis.PAN -> if (panChange != Offset.Zero) {
+                                    onGesture(centroid, panChange, 1f, 0f)
+                                }
+                                IsolatedGestureAxis.NONE -> Unit
+                            }
                         }
                     }
 
                     if (pastTouchSlop) {
-                        val centroid = event.calculateCentroid(useCurrent = true)
-                        if (rotationChange != 0f || zoomChange != 1f || panChange != Offset.Zero) {
-                            onGesture(centroid, panChange, zoomChange, rotationChange)
-                        }
                         event.changes.forEach {
                             if (it.positionChanged()) it.consume()
                         }
