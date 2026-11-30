@@ -1824,6 +1824,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    fun updateTextLetterSpacingTransient(layerId: String, deltaEm: Float) {
+        val targetLayer = findLayerRecursive(_document.value.layers, layerId) as? TextLayer ?: return
+        if (targetLayer.locked) return
+        beginTransformTransaction()
+        _document.value = _document.value.copy(
+            layers = mapLayerRecursive(_document.value.layers, layerId) { layer ->
+                if (layer is TextLayer && !layer.locked) {
+                    layer.copy(letterSpacing = (layer.letterSpacing + deltaEm).coerceIn(-0.5f, 2.0f))
+                } else layer
+            }
+        )
+    }
+
     fun toggleCornerPinAddPointMode() {
         _isCornerPinAddPointMode.value = !_isCornerPinAddPointMode.value
     }

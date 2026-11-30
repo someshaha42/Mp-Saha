@@ -667,6 +667,9 @@ fun EditorScreen(
                         onTextWidthReflow = { id, signX, sdx, bw, cw, ch ->
                             viewModel.updateSelectedTextWrapWidthTransient(id, signX, sdx, bw, cw, ch)
                         },
+                        onTextLetterSpacingDrag = { id, deltaEm ->
+                            viewModel.updateTextLetterSpacingTransient(id, deltaEm)
+                        },
                         onCornerPinDrag = { id, cornerIndex, dxRatio, dyRatio ->
                             viewModel.updateSelectedLayerCornerPinTransient(id, cornerIndex, dxRatio, dyRatio)
                         },

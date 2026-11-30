@@ -30,12 +30,16 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Lock
@@ -171,6 +175,7 @@ fun EditorCanvasViewport(
         canvasWpx: Float,
         canvasHpx: Float
     ) -> Unit = { _, _, _, _, _, _ -> },
+    onTextLetterSpacingDrag: (layerId: String, deltaEm: Float) -> Unit = { _, _ -> },
     onCornerPinDrag: (layerId: String, cornerIndex: Int, deltaDxRatio: Float, deltaDyRatio: Float) -> Unit = { _, _, _, _ -> },
     onAddPuppetPin: (layerId: String, anchorXNorm: Float, anchorYNorm: Float) -> Unit = { _, _, _ -> },
     onPuppetPinDrag: (layerId: String, pinId: String, deltaDxRatio: Float, deltaDyRatio: Float) -> Unit = { _, _, _, _ -> },
@@ -503,6 +508,7 @@ fun EditorCanvasViewport(
                             onTransformLayer = onTransformLayer,
                             onAnchoredStretch = onAnchoredStretch,
                             onTextWidthReflow = onTextWidthReflow,
+                            onTextLetterSpacingDrag = onTextLetterSpacingDrag,
                             onCornerPinDrag = onCornerPinDrag,
                             onAddPuppetPin = onAddPuppetPin,
                             onPuppetPinDrag = onPuppetPinDrag,
@@ -553,6 +559,7 @@ fun EditorCanvasViewport(
                             onTransformLayer = { _, _, _, _, _, _, _ -> },
                             onAnchoredStretch = { _, _, _, _, _, _, _, _, _ -> },
                             onTextWidthReflow = { _, _, _, _, _, _ -> },
+                            onTextLetterSpacingDrag = { _, _ -> },
                             onCornerPinDrag = { _, _, _, _ -> },
                             onAddPuppetPin = { _, _, _ -> },
                             onPuppetPinDrag = { _, _, _, _ -> },
@@ -679,6 +686,7 @@ private fun RenderCanvasLayerNode(
         canvasWpx: Float,
         canvasHpx: Float
     ) -> Unit,
+    onTextLetterSpacingDrag: (layerId: String, deltaEm: Float) -> Unit = { _, _ -> },
     onCornerPinDrag: (layerId: String, cornerIndex: Int, deltaDxRatio: Float, deltaDyRatio: Float) -> Unit,
     onAddPuppetPin: (layerId: String, anchorXNorm: Float, anchorYNorm: Float) -> Unit,
     onPuppetPinDrag: (layerId: String, pinId: String, deltaDxRatio: Float, deltaDyRatio: Float) -> Unit,
@@ -1125,6 +1133,7 @@ private fun RenderCanvasLayerNode(
                                         onTransformLayer = onTransformLayer,
                                         onAnchoredStretch = onAnchoredStretch,
                                         onTextWidthReflow = onTextWidthReflow,
+                                        onTextLetterSpacingDrag = onTextLetterSpacingDrag,
                                         onCornerPinDrag = onCornerPinDrag,
                                         onAddPuppetPin = onAddPuppetPin,
                                         onPuppetPinDrag = onPuppetPinDrag,
@@ -1852,26 +1861,38 @@ private fun RenderCanvasLayerNode(
                         }
 
                         if (showDots && parentGroup == null) {
-                            SelectionDotHandlesOverlay(
+                            TextSelectionHandlesOverlay(
                                 boxWpx = boxWpx,
                                 boxHpx = boxHpx,
                                 originX = textOriginX,
                                 originY = textOriginY,
                                 localRect = textEffLocalRect,
-                                dotColor = dotAccent,
                                 targetLayer = layer,
                                 canvasZoom = canvasZoom,
                                 locks = transformLocks,
                                 showPrimaryCornerActions = isPrimarySelected,
-                                isTextWidthReflow = true,
                                 hideVisuals = hideSelectionVisuals,
-                                onCopyClick = { onDuplicateLayer(layer.id) },
-                                onFlipHorizontalClick = { onFlipHorizontalLayer(layer.id) },
+                                onDeleteClick = { onDeleteLayer(layer.id) },
                                 onBeginTransaction = onBeginTransformTransaction,
                                 onEndTransaction = onEndTransformTransaction,
                                 onUniformZoom = { zoomFactor ->
                                     if (!effectiveLocked) {
                                         onTransformLayer(layer.id, 0f, 0f, zoomFactor, 0f, 1f, 1f)
+                                    }
+                                },
+                                onRotateDelta = { rotDeltaDeg ->
+                                    if (!effectiveLocked) {
+                                        onTransformLayer(layer.id, 0f, 0f, 1f, rotDeltaDeg, 1f, 1f)
+                                    }
+                                },
+                                onCenteredStretch = { factorX, factorY ->
+                                    if (!effectiveLocked) {
+                                        onTransformLayer(layer.id, 0f, 0f, 1f, 0f, factorX, factorY)
+                                    }
+                                },
+                                onLetterSpacingDelta = { deltaEm ->
+                                    if (!effectiveLocked) {
+                                        onTextLetterSpacingDrag(layer.id, deltaEm)
                                     }
                                 },
                                 onEdgePan = { localDx, localDy ->
@@ -1884,16 +1905,6 @@ private fun RenderCanvasLayerNode(
                                         val dxPx = (ux * cos(rad) - uy * sin(rad)).toFloat()
                                         val dyPx = (ux * sin(rad) + uy * cos(rad)).toFloat()
                                         onTransformLayer(layer.id, dxPx / canvasWpx.coerceAtLeast(1f), dyPx / canvasHpx.coerceAtLeast(1f), 1f, 0f, 1f, 1f)
-                                    }
-                                },
-                                onAnchoredEdgeStretch = { sx, sy, sdx, sdy, bw, bh ->
-                                    if (!effectiveLocked) {
-                                        onAnchoredStretch(layer.id, sx, sy, sdx, sdy, bw, bh, canvasWpx, canvasHpx)
-                                    }
-                                },
-                                onTextWidthReflowDrag = { sx, sdx, bw ->
-                                    if (!effectiveLocked) {
-                                        onTextWidthReflow(layer.id, sx, sdx, bw, canvasWpx, canvasHpx)
                                     }
                                 }
                             )
@@ -1973,26 +1984,38 @@ private fun RenderCanvasLayerNode(
                         )
 
                         if (showDots && parentGroup == null) {
-                            SelectionDotHandlesOverlay(
+                            TextSelectionHandlesOverlay(
                                 boxWpx = boxWpx,
                                 boxHpx = boxHpx,
                                 originX = textOriginX,
                                 originY = textOriginY,
                                 localRect = textEffLocalRect,
-                                dotColor = dotAccent,
                                 targetLayer = layer,
                                 canvasZoom = canvasZoom,
                                 locks = transformLocks,
                                 showPrimaryCornerActions = isPrimarySelected,
-                                isTextWidthReflow = true,
                                 hideVisuals = hideSelectionVisuals,
-                                onCopyClick = { onDuplicateLayer(layer.id) },
-                                onFlipHorizontalClick = { onFlipHorizontalLayer(layer.id) },
+                                onDeleteClick = { onDeleteLayer(layer.id) },
                                 onBeginTransaction = onBeginTransformTransaction,
                                 onEndTransaction = onEndTransformTransaction,
                                 onUniformZoom = { zoomFactor ->
                                     if (!effectiveLocked) {
                                         onTransformLayer(layer.id, 0f, 0f, zoomFactor, 0f, 1f, 1f)
+                                    }
+                                },
+                                onRotateDelta = { rotDeltaDeg ->
+                                    if (!effectiveLocked) {
+                                        onTransformLayer(layer.id, 0f, 0f, 1f, rotDeltaDeg, 1f, 1f)
+                                    }
+                                },
+                                onCenteredStretch = { factorX, factorY ->
+                                    if (!effectiveLocked) {
+                                        onTransformLayer(layer.id, 0f, 0f, 1f, 0f, factorX, factorY)
+                                    }
+                                },
+                                onLetterSpacingDelta = { deltaEm ->
+                                    if (!effectiveLocked) {
+                                        onTextLetterSpacingDrag(layer.id, deltaEm)
                                     }
                                 },
                                 onEdgePan = { localDx, localDy ->
@@ -2005,16 +2028,6 @@ private fun RenderCanvasLayerNode(
                                         val dxPx = (ux * cos(rad) - uy * sin(rad)).toFloat()
                                         val dyPx = (ux * sin(rad) + uy * cos(rad)).toFloat()
                                         onTransformLayer(layer.id, dxPx / canvasWpx.coerceAtLeast(1f), dyPx / canvasHpx.coerceAtLeast(1f), 1f, 0f, 1f, 1f)
-                                    }
-                                },
-                                onAnchoredEdgeStretch = { sx, sy, sdx, sdy, bw, bh ->
-                                    if (!effectiveLocked) {
-                                        onAnchoredStretch(layer.id, sx, sy, sdx, sdy, bw, bh, canvasWpx, canvasHpx)
-                                    }
-                                },
-                                onTextWidthReflowDrag = { sx, sdx, bw ->
-                                    if (!effectiveLocked) {
-                                        onTextWidthReflow(layer.id, sx, sdx, bw, canvasWpx, canvasHpx)
                                     }
                                 }
                             )
@@ -3216,6 +3229,468 @@ private fun SelectionDotHandlesOverlay(
     }
 }
 
+/**
+ * Picsart-style Text Selection & Transformation Overlay:
+ * - Thin rectangular bounding box fitted to the selected text layer.
+ * - Top-Left: Circular white Delete button with black X.
+ * - Top-Right: Circular white Rotate button with black rotation arrow (rotates around text center).
+ * - Bottom-Right: Circular white Resize button with black diagonal expansion icon (proportional scale).
+ * - Left-Center: Circular white Horizontal Stretch handle (centered X-axis scaling).
+ * - Top-Center & Bottom-Center: Circular white Vertical Stretch handles (centered Y-axis scaling).
+ * - Right-Center: Narrow vertical pill-shaped Letter Spacing control (white fill, pink/magenta outline, black vertical indicator).
+ */
+@Composable
+private fun TextSelectionHandlesOverlay(
+    boxWpx: Float,
+    boxHpx: Float,
+    originX: Float,
+    originY: Float,
+    localRect: RectF = RectF(0f, 0f, boxWpx, boxHpx),
+    targetLayer: TextLayer,
+    canvasZoom: Float,
+    locks: TransformLockState,
+    showPrimaryCornerActions: Boolean,
+    hideVisuals: Boolean = false,
+    onDeleteClick: () -> Unit,
+    onBeginTransaction: () -> Unit = {},
+    onEndTransaction: () -> Unit = {},
+    onUniformZoom: (scaleFactor: Float) -> Unit,
+    onRotateDelta: (rotDeltaDeg: Float) -> Unit,
+    onCenteredStretch: (factorX: Float, factorY: Float) -> Unit,
+    onLetterSpacingDelta: (deltaEm: Float) -> Unit,
+    onEdgePan: (localDx: Float, localDy: Float) -> Unit
+) {
+    val liveLayer by rememberUpdatedState(targetLayer)
+    val liveLocks by rememberUpdatedState(locks)
+    val liveCanvasZoom by rememberUpdatedState(canvasZoom)
+    val density = LocalDensity.current
+
+    val invScaleX = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
+    val invScaleY = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
+    val strokeCompensation = min(invScaleX, invScaleY)
+
+    val rectW = localRect.width().coerceAtLeast(24f)
+    val rectH = localRect.height().coerceAtLeast(24f)
+
+    val quadPts = LayerTransformMatrix.mapQuadForRect(
+        left = localRect.left,
+        top = localRect.top,
+        right = localRect.right,
+        bottom = localRect.bottom,
+        boxW = boxWpx.coerceAtLeast(1f),
+        boxH = boxHpx.coerceAtLeast(1f),
+        transform3D = liveLayer.transform3D,
+        cornerPin = liveLayer.cornerPin
+    )
+    val tlX = originX + quadPts[0]; val tlY = originY + quadPts[1]
+    val trX = originX + quadPts[2]; val trY = originY + quadPts[3]
+    val brX = originX + quadPts[4]; val brY = originY + quadPts[5]
+    val blX = originX + quadPts[6]; val blY = originY + quadPts[7]
+
+    val topMidX = (tlX + trX) * 0.5f; val topMidY = (tlY + trY) * 0.5f
+    val botMidX = (blX + brX) * 0.5f; val botMidY = (blY + brY) * 0.5f
+    val leftMidX = (tlX + blX) * 0.5f; val leftMidY = (tlY + blY) * 0.5f
+    val rightMidX = (trX + brX) * 0.5f; val rightMidY = (trY + brY) * 0.5f
+
+    val centerX = (tlX + trX + brX + blX) * 0.25f
+    val centerY = (tlY + trY + brY + blY) * 0.25f
+
+    fun outwardOffsetPoint(px: Float, py: Float, fallbackX: Float, fallbackY: Float, pushDp: Float): Pair<Float, Float> {
+        val dx = px - centerX
+        val dy = py - centerY
+        val len = hypot(dx, dy)
+        val ux = if (len > 1f) dx / len else fallbackX
+        val uy = if (len > 1f) dy / len else fallbackY
+        val pushPx = with(density) { pushDp.dp.toPx() }
+        return (px + ux * pushPx * invScaleX) to (py + uy * pushPx * invScaleY)
+    }
+
+    fun radialUnit(px: Float, py: Float, fallbackX: Float, fallbackY: Float): Pair<Float, Float> {
+        val dx = px - centerX
+        val dy = py - centerY
+        val len = hypot(dx, dy)
+        return if (len > 1f) (dx / len) to (dy / len) else (fallbackX to fallbackY)
+    }
+
+    val cornerBtnBoxPx = with(density) { 36.dp.toPx() }
+    val edgeDotBoxPx = with(density) { 28.dp.toPx() }
+    val spacingPillBoxWpx = with(density) { 28.dp.toPx() }
+    val spacingPillBoxHpx = with(density) { 36.dp.toPx() }
+    val pinkOutlineColor = Color(0xFFE040FB)
+    val subtleCornerBorder = Color(0x33000000)
+    val dotBorderColor = Color(0xFF7A818E)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 1. Thin rectangular bounding box fitted to the text layer
+        if (!hideVisuals) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val qPath = Path().apply {
+                    moveTo(tlX, tlY)
+                    lineTo(trX, trY)
+                    lineTo(brX, brY)
+                    lineTo(blX, blY)
+                    close()
+                }
+                drawPath(
+                    path = qPath,
+                    color = Color.Black.copy(alpha = 0.26f),
+                    style = Stroke(width = 1.9.dp.toPx() * strokeCompensation)
+                )
+                drawPath(
+                    path = qPath,
+                    color = Color.White.copy(alpha = 0.92f),
+                    style = Stroke(width = 1.1.dp.toPx() * strokeCompensation)
+                )
+            }
+        }
+
+        // 2. Top-Left Delete Button (circular white with black X)
+        if (showPrimaryCornerActions) {
+            val (delCx, delCy) = outwardOffsetPoint(tlX, tlY, -0.707f, -0.707f, 13f)
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (delCx - cornerBtnBoxPx * 0.5f).roundToInt(),
+                            (delCy - cornerBtnBoxPx * 0.5f).roundToInt()
+                        )
+                    }
+                    .size(36.dp)
+                    .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
+                    .clickable(onClick = onDeleteClick)
+                    .testTag("text_selection_delete_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!hideVisuals) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(1.dp, subtleCornerBorder, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Delete Text Layer",
+                            tint = Color.Black,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Top-Right Rotate Button (circular white with black rotation arrow)
+        if (showPrimaryCornerActions) {
+            val (rotCx, rotCy) = outwardOffsetPoint(trX, trY, 0.707f, -0.707f, 13f)
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (rotCx - cornerBtnBoxPx * 0.5f).roundToInt(),
+                            (rotCy - cornerBtnBoxPx * 0.5f).roundToInt()
+                        )
+                    }
+                    .size(36.dp)
+                    .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
+                    .pointerInput(liveLayer.id, "text_rotate") {
+                        detectScaleAwareDragGestures(
+                            effectiveScaleProvider = {
+                                val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
+                                val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
+                                liveCanvasZoom * max(liveLayer.scale * liveLayer.stretchX * lx, liveLayer.scale * liveLayer.stretchY * ly)
+                            },
+                            requireUnconsumed = true,
+                            onDragStart = onBeginTransaction,
+                            onDragEnd = onEndTransaction
+                        ) { change, dragAmount ->
+                            change.consume()
+                            val curLocks = liveLocks
+                            val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
+                            val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
+                            val realDeltaX = dragAmount.x * (liveLayer.scale * liveLayer.stretchX * lx)
+                            val realDeltaY = dragAmount.y * (liveLayer.scale * liveLayer.stretchY * ly)
+                            if (!curLocks.rotationLocked) {
+                                val vecX = (rotCx - centerX) * (liveLayer.scale * liveLayer.stretchX)
+                                val vecY = (rotCy - centerY) * (liveLayer.scale * liveLayer.stretchY)
+                                val rSq = max(vecX * vecX + vecY * vecY, 625f)
+                                val cross = vecX * realDeltaY - vecY * realDeltaX
+                                val deltaDeg = Math.toDegrees((cross / rSq).toDouble()).toFloat().coerceIn(-25f, 25f)
+                                onRotateDelta(deltaDeg)
+                            } else if (!curLocks.positionLocked) {
+                                onEdgePan(realDeltaX / (liveLayer.scale * liveLayer.stretchX), realDeltaY / (liveLayer.scale * liveLayer.stretchY))
+                            }
+                        }
+                    }
+                    .testTag("text_selection_rotate_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!hideVisuals) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(1.dp, subtleCornerBorder, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.RotateRight,
+                            contentDescription = "Rotate Text",
+                            tint = Color.Black,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Bottom-Right Resize Button (circular white with black diagonal expansion icon)
+        run {
+            val (brPosX, brPosY) = outwardOffsetPoint(brX, brY, 0.707f, 0.707f, 13f)
+            val (rx, ry) = radialUnit(brX, brY, 0.707f, 0.707f)
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (brPosX - cornerBtnBoxPx * 0.5f).roundToInt(),
+                            (brPosY - cornerBtnBoxPx * 0.5f).roundToInt()
+                        )
+                    }
+                    .size(36.dp)
+                    .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
+                    .pointerInput(liveLayer.id, "text_resize_br") {
+                        detectScaleAwareDragGestures(
+                            effectiveScaleProvider = {
+                                val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
+                                val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
+                                liveCanvasZoom * max(liveLayer.scale * liveLayer.stretchX * lx, liveLayer.scale * liveLayer.stretchY * ly)
+                            },
+                            requireUnconsumed = true,
+                            onDragStart = onBeginTransaction,
+                            onDragEnd = onEndTransaction
+                        ) { change, dragAmount ->
+                            change.consume()
+                            val curLocks = liveLocks
+                            val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
+                            val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
+                            val realDeltaX = dragAmount.x * (liveLayer.scale * liveLayer.stretchX * lx)
+                            val realDeltaY = dragAmount.y * (liveLayer.scale * liveLayer.stretchY * ly)
+                            if (!curLocks.zoomLocked) {
+                                val radialDelta = (realDeltaX * rx + realDeltaY * ry) * 0.85f
+                                val curSpan = min(
+                                    rectW * liveLayer.scale * liveLayer.stretchX,
+                                    rectH * liveLayer.scale * liveLayer.stretchY
+                                ).coerceAtLeast(36f)
+                                val zoomFactor = (1f + radialDelta / curSpan).coerceIn(0.86f, 1.16f)
+                                onUniformZoom(zoomFactor)
+                            } else if (!curLocks.positionLocked) {
+                                onEdgePan(realDeltaX / (liveLayer.scale * liveLayer.stretchX), realDeltaY / (liveLayer.scale * liveLayer.stretchY))
+                            }
+                        }
+                    }
+                    .testTag("corner_zoom_icon_handle"),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!hideVisuals) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(1.dp, subtleCornerBorder, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInFull,
+                            contentDescription = "Resize Text",
+                            tint = Color.Black,
+                            modifier = Modifier
+                                .size(13.dp)
+                                .graphicsLayer { rotationZ = 90f }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Top-Center & Bottom-Center Vertical Stretch Handles (centered Y-axis scaling)
+        listOf(
+            Triple(topMidX, topMidY, -1f),
+            Triple(botMidX, botMidY, 1f)
+        ).forEachIndexed { idx, (mx, my, signY) ->
+            val (rx, ry) = radialUnit(mx, my, 0f, signY)
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (mx - edgeDotBoxPx * 0.5f).roundToInt(),
+                            (my - edgeDotBoxPx * 0.5f).roundToInt()
+                        )
+                    }
+                    .size(28.dp)
+                    .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
+                    .pointerInput(liveLayer.id, "text_v_stretch_$idx") {
+                        detectScaleAwareDragGestures(
+                            effectiveScaleProvider = {
+                                val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
+                                liveCanvasZoom * liveLayer.scale * liveLayer.stretchY * ly
+                            },
+                            requireUnconsumed = true,
+                            onDragStart = onBeginTransaction,
+                            onDragEnd = onEndTransaction
+                        ) { change, dragAmount ->
+                            change.consume()
+                            val curLocks = liveLocks
+                            val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
+                            val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
+                            val screenLocalDx = dragAmount.x * (liveLayer.scale * liveLayer.stretchX * lx)
+                            val screenLocalDy = dragAmount.y * (liveLayer.scale * liveLayer.stretchY * ly)
+                            if (!curLocks.stretchLocked) {
+                                val oldHalfH = (rectH * liveLayer.scale * liveLayer.stretchY * 0.5f).coerceAtLeast(10f)
+                                val desiredHalfH = (oldHalfH + screenLocalDy * signY).coerceAtLeast(8f)
+                                val factorY = (desiredHalfH / oldHalfH).coerceIn(0.82f, 1.22f)
+                                onCenteredStretch(1f, factorY)
+                            } else if (!curLocks.zoomLocked) {
+                                val radialDelta = screenLocalDx * rx + screenLocalDy * ry
+                                val curSpan = (rectH * liveLayer.scale * liveLayer.stretchY).coerceAtLeast(36f)
+                                val zoomFactor = (1f + radialDelta / curSpan).coerceIn(0.88f, 1.14f)
+                                onUniformZoom(zoomFactor)
+                            } else if (!curLocks.positionLocked) {
+                                onEdgePan(screenLocalDx / (liveLayer.scale * liveLayer.stretchX), screenLocalDy / (liveLayer.scale * liveLayer.stretchY))
+                            }
+                        }
+                    }
+                    .testTag("vertical_stretch_handle_$idx"),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!hideVisuals) {
+                    Box(
+                        modifier = Modifier
+                            .size(11.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(1.2.dp, dotBorderColor, CircleShape)
+                    )
+                }
+            }
+        }
+
+        // 6. Left-Center Horizontal Stretch Handle (centered X-axis scaling, Y-axis unchanged)
+        run {
+            val (rx, ry) = radialUnit(leftMidX, leftMidY, -1f, 0f)
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (leftMidX - edgeDotBoxPx * 0.5f).roundToInt(),
+                            (leftMidY - edgeDotBoxPx * 0.5f).roundToInt()
+                        )
+                    }
+                    .size(28.dp)
+                    .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
+                    .pointerInput(liveLayer.id, "text_h_stretch_left") {
+                        detectScaleAwareDragGestures(
+                            effectiveScaleProvider = {
+                                val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
+                                liveCanvasZoom * liveLayer.scale * liveLayer.stretchX * lx
+                            },
+                            requireUnconsumed = true,
+                            onDragStart = onBeginTransaction,
+                            onDragEnd = onEndTransaction
+                        ) { change, dragAmount ->
+                            change.consume()
+                            val curLocks = liveLocks
+                            val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
+                            val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
+                            val screenLocalDx = dragAmount.x * (liveLayer.scale * liveLayer.stretchX * lx)
+                            val screenLocalDy = dragAmount.y * (liveLayer.scale * liveLayer.stretchY * ly)
+                            if (!curLocks.stretchLocked) {
+                                val oldHalfW = (rectW * liveLayer.scale * liveLayer.stretchX * 0.5f).coerceAtLeast(10f)
+                                val desiredHalfW = (oldHalfW - screenLocalDx).coerceAtLeast(8f)
+                                val factorX = (desiredHalfW / oldHalfW).coerceIn(0.82f, 1.22f)
+                                onCenteredStretch(factorX, 1f)
+                            } else if (!curLocks.zoomLocked) {
+                                val radialDelta = screenLocalDx * rx + screenLocalDy * ry
+                                val curSpan = (rectW * liveLayer.scale * liveLayer.stretchX).coerceAtLeast(36f)
+                                val zoomFactor = (1f + radialDelta / curSpan).coerceIn(0.88f, 1.14f)
+                                onUniformZoom(zoomFactor)
+                            } else if (!curLocks.positionLocked) {
+                                onEdgePan(screenLocalDx / (liveLayer.scale * liveLayer.stretchX), screenLocalDy / (liveLayer.scale * liveLayer.stretchY))
+                            }
+                        }
+                    }
+                    .testTag("horizontal_stretch_handle_0"),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!hideVisuals) {
+                    Box(
+                        modifier = Modifier
+                            .size(11.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(1.2.dp, dotBorderColor, CircleShape)
+                    )
+                }
+            }
+        }
+
+        // 7. Right-Center Letter Spacing Pill Control (white bg, black vertical indicator, pink/magenta outline)
+        run {
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (rightMidX - spacingPillBoxWpx * 0.5f).roundToInt(),
+                            (rightMidY - spacingPillBoxHpx * 0.5f).roundToInt()
+                        )
+                    }
+                    .size(width = 28.dp, height = 36.dp)
+                    .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
+                    .pointerInput(liveLayer.id, "text_letter_spacing_pill") {
+                        detectScaleAwareDragGestures(
+                            effectiveScaleProvider = {
+                                val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
+                                liveCanvasZoom * liveLayer.scale * liveLayer.stretchX * lx
+                            },
+                            requireUnconsumed = true,
+                            onDragStart = onBeginTransaction,
+                            onDragEnd = onEndTransaction
+                        ) { change, dragAmount ->
+                            change.consume()
+                            val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
+                            val screenLocalDx = dragAmount.x * (liveLayer.scale * liveLayer.stretchX * lx)
+                            val deltaEm = screenLocalDx / (140f * density.density.coerceAtLeast(1f))
+                            onLetterSpacingDelta(deltaEm)
+                        }
+                    }
+                    .testTag("text_letter_spacing_handle"),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!hideVisuals) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 11.dp, height = 23.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.White)
+                            .border(1.5.dp, pinkOutlineColor, RoundedCornerShape(999.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(2.5.dp)
+                                .height(11.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.Black)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 private fun containsLayerId(layer: EditorLayer, targetId: String?): Boolean {
     if (targetId == null) return false
     if (layer.id == targetId) return true
@@ -3266,12 +3741,13 @@ private fun computeEffectiveNormalizedRect(
  */
 private suspend fun PointerInputScope.detectScaleAwareDragGestures(
     effectiveScaleProvider: () -> Float,
+    requireUnconsumed: Boolean = false,
     onDragStart: () -> Unit = {},
     onDragEnd: () -> Unit = {},
     onDrag: (change: PointerInputChange, dragAmount: Offset) -> Unit
 ) {
     awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
+        val down = awaitFirstDown(requireUnconsumed = requireUnconsumed)
         var overSlop = Offset.Zero
         var pastTouchSlop = false
         val activeId = down.id
