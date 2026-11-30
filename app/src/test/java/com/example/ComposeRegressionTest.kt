@@ -992,41 +992,13 @@ class ComposeRegressionTest {
         assertTrue("Zoom button moves horizontally", zoomAfter.left < zoomBefore.left)
         assertTrue("Zoom button moves vertically", zoomAfter.top > zoomBefore.top)
 
-        // 2. 1.3-second hold on top_tool_crop opens Hide Tab prompt ("Not" left cancels, "Hide" right hides)
-        composeRule.onNodeWithTag("top_tool_crop").performTouchInput {
-            down(center)
-            advanceEventTime(1350L)
-            up()
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("hide_tab_prompt").assertIsDisplayed()
-        val notBounds = composeRule.onNodeWithTag("hide_tab_cancel_button").getBoundsInRoot()
-        val hideBounds = composeRule.onNodeWithTag("hide_tab_confirm_button").getBoundsInRoot()
-        assertTrue("'Not' button must sit left of 'Hide' button", notBounds.left < hideBounds.left)
-        composeRule.onNodeWithTag("hide_tab_cancel_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("top_tool_crop").assertIsDisplayed()
-
-        // Hold again and confirm Hide -> tab disappears and flows cleanly
-        composeRule.onNodeWithTag("top_tool_crop").performTouchInput {
-            down(center)
-            advanceEventTime(2100L)
-            up()
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("hide_tab_confirm_button").performClick()
-        composeRule.waitForIdle()
-        assertEquals(0, composeRule.onAllNodesWithText("Crop").fetchSemanticsNodes().size)
-
-        // 3. Open 3-Dot Menu -> Settings and unhide Crop via Eye button
+        // 2. 3-Dot Menu no longer contains Settings or its two options
         composeRule.onNodeWithTag("three_dot_menu_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("menu_settings").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_hide_tabs_switch").assertIsDisplayed()
-        composeRule.onNodeWithTag("unhide_tab_top_crop").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        assertFalse("top_crop must be removed from hiddenTabIds", "top_crop" in vm.settings.value.hiddenTabIds)
+        composeRule.onNodeWithTag("menu_my_projects").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_settings").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_hide_tabs_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_creator_view_switch").assertDoesNotExist()
     }
 
     @Test
@@ -1235,40 +1207,59 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("vertical_stretch_handle_1").assertDoesNotExist()
         composeRule.onNodeWithTag("corner_zoom_dot_0").assertDoesNotExist()
 
-        // 2. Single-finger horizontal drag with slight vertical wobble stays strictly locked to X axis
-        composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).performTouchInput {
-            down(center)
-            moveBy(Offset(14f, 4f))
-            moveBy(Offset(14f, 4f))
-            moveBy(Offset(14f, 3f))
+        // 2. Single-finger horizontal drag anywhere on canvas (away from object center) moves smoothly 1:1 locked to X axis
+        val canvasBounds = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
+        val emptyTopLeft = Offset(
+            x = (canvasBounds.left.value + 24f),
+            y = (canvasBounds.top.value + 24f)
+        )
+        composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
+            down(Offset(width * 0.15f, height * 0.15f))
+            moveBy(Offset(25f, 6f))
+            moveBy(Offset(35f, 7f))
+            moveBy(Offset(30f, 5f))
             up()
         }
         composeRule.waitForIdle()
 
         val afterHoriz = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertTrue("Horizontal drag must step positively on X (was ${afterHoriz.offsetXNorm})", afterHoriz.offsetXNorm > 0f)
+        assertTrue("Horizontal drag from empty canvas must move positively on X (was ${afterHoriz.offsetXNorm})", afterHoriz.offsetXNorm > 0.05f)
         assertEquals("Horizontal drag must keep Y strictly unchanged", 0f, afterHoriz.offsetYNorm, 0.0001f)
         assertEquals("Single-finger drag must not rotate", 0f, afterHoriz.rotationDeg, 0.0001f)
 
-        // 3. Single-finger vertical drag with slight horizontal wobble stays strictly locked to Y axis
+        // 3. Single-finger vertical drag anywhere on canvas stays strictly locked to Y axis
         val xBeforeVert = afterHoriz.offsetXNorm
-        composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).performTouchInput {
-            down(center)
-            moveBy(Offset(4f, 14f))
-            moveBy(Offset(4f, 14f))
-            moveBy(Offset(3f, 14f))
+        composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
+            down(Offset(width * 0.85f, height * 0.2f))
+            moveBy(Offset(6f, 28f))
+            moveBy(Offset(5f, 34f))
+            moveBy(Offset(4f, 32f))
             up()
         }
         composeRule.waitForIdle()
 
         val afterVert = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertTrue("Vertical drag must step positively on Y (was ${afterVert.offsetYNorm})", afterVert.offsetYNorm > 0f)
+        assertTrue("Vertical drag from empty canvas must move positively on Y (was ${afterVert.offsetYNorm})", afterVert.offsetYNorm > 0.05f)
         assertEquals("Vertical drag must keep X strictly unchanged", xBeforeVert, afterVert.offsetXNorm, 0.0001f)
 
+        // 3b. Single-finger drag directly on layer_hit_box also moves smoothly locked to one axis
+        val xBeforeDirect = afterVert.offsetXNorm
+        val yBeforeDirect = afterVert.offsetYNorm
+        composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).performTouchInput {
+            down(center)
+            moveBy(Offset(-30f, -4f))
+            moveBy(Offset(-30f, -3f))
+            up()
+        }
+        composeRule.waitForIdle()
+        val afterDirect = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertTrue("Direct horizontal drag on object must move negatively on X", afterDirect.offsetXNorm < xBeforeDirect)
+        assertEquals("Direct horizontal drag must keep Y strictly unchanged", yBeforeDirect, afterDirect.offsetYNorm, 0.0001f)
+
         // 4. Two-finger pinch + twist scales/zooms ONLY without rotating or moving the layer
-        val xBeforePinch = afterVert.offsetXNorm
-        val yBeforePinch = afterVert.offsetYNorm
-        val scaleBeforePinch = afterVert.scale
+        val xBeforePinch = afterDirect.offsetXNorm
+        val yBeforePinch = afterDirect.offsetYNorm
+        val scaleBeforePinch = afterDirect.scale
         composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
             val c = center
             down(0, c + Offset(-30f, 0f))
@@ -1289,6 +1280,7 @@ class ComposeRegressionTest {
         assertEquals("Two-finger pinch must NOT rotate layer", 0f, afterPinch.rotationDeg, 0.0001f)
         assertEquals("Two-finger pinch must NOT pan X", xBeforePinch, afterPinch.offsetXNorm, 0.0001f)
         assertEquals("Two-finger pinch must NOT pan Y", yBeforePinch, afterPinch.offsetYNorm, 0.0001f)
+        assertTrue(emptyTopLeft.x >= 0f)
     }
 
     @Test
@@ -1323,6 +1315,72 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("bottom_tool_spacing").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_line_spacing").assertDoesNotExist()
         composeRule.onNodeWithTag("bottom_tool_position").assertDoesNotExist()
+    }
+
+    @Test
+    fun outlineTabExcludesNoneAndShadowAndFontTabFloatsWithMultiplePreviewOnlyRows() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        vm.addTextLayer("FONT & OUTLINE")
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val canvasAtRest = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
+
+        // 1. Outline tab shows ONLY Outline and Background (None and Shadow removed)
+        composeRule.onNodeWithTag("bottom_tool_outline").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_mode_card_background").assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_mode_card_none").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_mode_card_shadow").assertDoesNotExist()
+        val canvasDuringOutline = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
+
+        // 2. Font tab floats over the bottom of the canvas, hides font names, and displays >= 2 previews simultaneously
+        composeRule.onNodeWithTag("bottom_tool_font").performClick()
+        composeRule.waitForIdle()
+        assertEquals(ToolDrawerTab.FONT, vm.activeToolDrawer.value)
+
+        val drawerBounds = composeRule.onNodeWithTag("tool_drawer_container").getBoundsInRoot()
+        val canvasDuringFont = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
+        assertTrue(
+            "Floating font drawer (${drawerBounds.top}) must overlap bottom of canvas (${canvasDuringFont.bottom})",
+            drawerBounds.top < canvasDuringFont.bottom
+        )
+        assertTrue(
+            "Floating font drawer should not shrink canvas like docked Outline (${canvasDuringOutline.bottom})",
+            canvasDuringFont.bottom > canvasDuringOutline.bottom
+        )
+        assertTrue(
+            "Canvas bottom (${canvasDuringFont.bottom}) should remain full height behind floating font drawer (>= ${canvasAtRest.bottom})",
+            canvasDuringFont.bottom >= canvasAtRest.bottom
+        )
+
+        // At least 2 font items visible at once
+        val fontItems = vm.fontsRecentToOld.value
+        assertTrue("Expected at least 2 bundled fonts", fontItems.size >= 2)
+        composeRule.onNodeWithTag("editor_font_item_${fontItems[0].fileName}").assertIsDisplayed()
+        composeRule.onNodeWithTag("editor_font_item_${fontItems[1].fileName}").assertIsDisplayed()
+
+        // Font company/display names are hidden; only preview text renders
+        assertEquals(0, composeRule.onAllNodesWithText(fontItems[0].displayName).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText(fontItems[1].displayName).fetchSemanticsNodes().size)
+        assertTrue(composeRule.onAllNodesWithText("Aa Bb Cc 123").fetchSemanticsNodes().size >= 2)
+
+        // Dragging down the handle closes the floating font drawer
+        composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performTouchInput { swipeDown() }
+        composeRule.waitForIdle()
+        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
     }
 }
 

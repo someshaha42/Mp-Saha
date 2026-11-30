@@ -71,14 +71,12 @@ import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Transform
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -98,7 +96,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -150,7 +147,6 @@ import com.example.ui.StudioViewModel
 import com.example.ui.ToolDrawerTab
 import com.example.ui.components.AdjustToolPanel
 import com.example.ui.components.CanvasSettingsPanel
-import com.example.ui.components.ColorPalettePickerDialog
 import com.example.ui.components.ColorToolPanel
 import com.example.ui.components.CornerPinToolPanel
 import com.example.ui.components.CropToolPanel
@@ -184,8 +180,7 @@ import kotlin.math.roundToInt
 private enum class ThreeDotSheetSection(val title: String) {
     NONE(""),
     CANVAS("Canvas"),
-    EMOJI("Emoji"),
-    SETTINGS("Settings")
+    EMOJI("Emoji")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -238,7 +233,6 @@ fun EditorScreen(
     var activeThreeDotSection by remember { mutableStateOf(ThreeDotSheetSection.NONE) }
     var showExportDialog by remember { mutableStateOf(false) }
     var pendingHideTab by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var showCreatorColorPalette by remember { mutableStateOf(false) }
 
     val density = LocalDensity.current
     val focusRequester = remember { FocusRequester() }
@@ -255,9 +249,6 @@ fun EditorScreen(
     // Multi-stage Android Back behavior: never quit app directly when panels/options are open
     BackHandler {
         when {
-            showCreatorColorPalette -> {
-                showCreatorColorPalette = false
-            }
             pendingHideTab != null -> {
                 pendingHideTab = null
             }
@@ -434,15 +425,6 @@ fun EditorScreen(
                                         viewModel.setShowProjectsDrawer(true)
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("4. Settings") },
-                                    leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                                    modifier = Modifier.testTag("menu_settings"),
-                                    onClick = {
-                                        showThreeDotMenu = false
-                                        activeThreeDotSection = ThreeDotSheetSection.SETTINGS
-                                    }
-                                )
                             }
                         }
                     }
@@ -493,7 +475,7 @@ fun EditorScreen(
                                     pageItems = topControls,
                                     cols = topCols,
                                     rows = topRowsPerPage,
-                                    holdHideEnabled = settings.tabHideFeatureEnabled,
+                                    holdHideEnabled = false,
                                     onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
                                 )
                             } else {
@@ -512,7 +494,7 @@ fun EditorScreen(
                                             pageItems = topPages[pageIdx],
                                             cols = topCols,
                                             rows = topRowsPerPage,
-                                            holdHideEnabled = settings.tabHideFeatureEnabled,
+                                            holdHideEnabled = false,
                                             onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
                                         )
                                     }
@@ -714,6 +696,71 @@ fun EditorScreen(
                             )
                         }
                     }
+                    if (activeToolDrawer == ToolDrawerTab.FONT) {
+                        val floatingShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+                        val closeThresholdPx = with(density) { 14.dp.toPx() }
+                        val floatingFontHeight = (availH * 0.42f)
+                            .coerceIn(230.dp, 330.dp)
+                            .coerceAtMost((availH - bottomBarReserveDp - 48.dp).coerceAtLeast(180.dp))
+                        var fontDrawerDragOffsetY by remember(activeToolDrawer) { mutableFloatStateOf(0f) }
+
+                        Surface(
+                            shape = floatingShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                            tonalElevation = 6.dp,
+                            shadowElevation = 10.dp,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(floatingFontHeight)
+                                .offset { IntOffset(0, fontDrawerDragOffsetY.roundToInt().coerceAtLeast(0)) }
+                                .border(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
+                                    shape = floatingShape
+                                )
+                                .pointerInput(Unit) { detectTapGestures { } }
+                                .testTag("tool_drawer_container")
+                        ) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                DrawerDragCloseHandle(
+                                    onDragDeltaY = { dy ->
+                                        fontDrawerDragOffsetY = (fontDrawerDragOffsetY + dy).coerceAtLeast(0f)
+                                    },
+                                    onDragFinish = {
+                                        if (fontDrawerDragOffsetY >= closeThresholdPx) {
+                                            viewModel.closeToolDrawer()
+                                        }
+                                        fontDrawerDragOffsetY = 0f
+                                    }
+                                )
+                                FontBrowserToolPanel(
+                                    selectedTextLayer = selectedTextLayer,
+                                    draftStyle = draftTextStyle,
+                                    fonts = fonts,
+                                    fontsRecentToOld = fontsRecentToOld,
+                                    selectedFontId = selectedFontId,
+                                    renderEngine = viewModel.fontRenderEngine,
+                                    onSelectFont = { viewModel.applyFontGloballyAndToSelection(it) },
+                                    onUpdateTextSize = { sz ->
+                                        viewModel.updateSelectedTextLayerTransient { it.copy(fontSizeSp = sz) }
+                                    },
+                                    onUpdateTextSizeFinished = {
+                                        viewModel.endTransformTransaction()
+                                    },
+                                    onImportFontsClick = onImportFontsClick,
+                                    onImportArchiveClick = onImportArchiveClick,
+                                    onOpenFullFontLibrary = onOpenFontLibrary,
+                                    importProgress = fontImportProgress,
+                                    onDeleteFont = { viewModel.deleteImportedFont(it) },
+                                    onClearImportStatus = { viewModel.fontRepository.clearImportProgressMessage() },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (centerCanvasInSpaciousLandscape) {
@@ -747,11 +794,12 @@ fun EditorScreen(
                     // Docked Non-Floating Tool Option Panel (top capped below canvas, scrollable top-to-bottom inside)
                     if (activeToolDrawer != ToolDrawerTab.NONE &&
                         activeToolDrawer != ToolDrawerTab.TEXT &&
+                        activeToolDrawer != ToolDrawerTab.FONT &&
                         activeToolDrawer != ToolDrawerTab.THREE_D &&
                         activeToolDrawer != ToolDrawerTab.LINE_SPACING
                     ) {
                             val dockedShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
-                            val closeThresholdPx = with(density) { 26.dp.toPx() }
+                            val closeThresholdPx = with(density) { 14.dp.toPx() }
                             var drawerDragOffsetY by remember(activeToolDrawer) { mutableFloatStateOf(0f) }
                             Surface(
                                 shape = dockedShape,
@@ -849,29 +897,7 @@ fun EditorScreen(
                                                 onLaunchEyedropper = { target -> viewModel.startEyedropper(target) }
                                             )
                                         }
-                                        ToolDrawerTab.FONT -> {
-                                            FontBrowserToolPanel(
-                                                selectedTextLayer = selectedTextLayer,
-                                                draftStyle = draftTextStyle,
-                                                fonts = fonts,
-                                                fontsRecentToOld = fontsRecentToOld,
-                                                selectedFontId = selectedFontId,
-                                                renderEngine = viewModel.fontRenderEngine,
-                                                onSelectFont = { viewModel.applyFontGloballyAndToSelection(it) },
-                                                onUpdateTextSize = { sz ->
-                                                    viewModel.updateSelectedTextLayerTransient { it.copy(fontSizeSp = sz) }
-                                                },
-                                                onUpdateTextSizeFinished = {
-                                                    viewModel.endTransformTransaction()
-                                                },
-                                                onImportFontsClick = onImportFontsClick,
-                                                onImportArchiveClick = onImportArchiveClick,
-                                                onOpenFullFontLibrary = onOpenFontLibrary,
-                                                importProgress = fontImportProgress,
-                                                onDeleteFont = { viewModel.deleteImportedFont(it) },
-                                                onClearImportStatus = { viewModel.fontRepository.clearImportProgressMessage() }
-                                            )
-                                        }
+                                        ToolDrawerTab.FONT -> Unit
                                         ToolDrawerTab.PHOTO -> Unit
                                         ToolDrawerTab.SPACING -> {
                                             SpacingToolPanel(
@@ -1092,7 +1118,7 @@ fun EditorScreen(
                                                 pageItems = dockTools,
                                                 cols = cols,
                                                 rows = rowsPerPage,
-                                                holdHideEnabled = settings.tabHideFeatureEnabled,
+                                                holdHideEnabled = false,
                                                 onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
                                             )
                                         } else {
@@ -1111,7 +1137,7 @@ fun EditorScreen(
                                                         pageItems = pages[pageIdx],
                                                         cols = cols,
                                                         rows = rowsPerPage,
-                                                        holdHideEnabled = settings.tabHideFeatureEnabled,
+                                                        holdHideEnabled = false,
                                                         onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
                                                     )
                                                 }
@@ -1367,7 +1393,7 @@ fun EditorScreen(
         }
     }
 
-    // 3-Dot Settings Bottom Sheet (Canvas | Emoji | Settings)
+    // 3-Dot Bottom Sheet (Canvas | Emoji)
     if (activeThreeDotSection != ThreeDotSheetSection.NONE) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -1420,36 +1446,12 @@ fun EditorScreen(
                             onSelectAppEmojiFont = { viewModel.setAppEmojiFont(it) }
                         )
                     }
-                    ThreeDotSheetSection.SETTINGS -> {
-                        EditorSettingsSheetContent(
-                            tabHideEnabled = settings.tabHideFeatureEnabled,
-                            hiddenTabIds = settings.hiddenTabIds,
-                            creatorViewEnabled = settings.creatorViewEnabled,
-                            creatorViewColorArgb = settings.creatorViewColorArgb,
-                            onToggleTabHide = { viewModel.setTabHideFeatureEnabled(it) },
-                            onUnhideTab = { viewModel.unhideTab(it) },
-                            onToggleCreatorView = { viewModel.setCreatorViewEnabled(it) },
-                            onSelectCreatorColor = { viewModel.setCreatorViewColorArgb(it) },
-                            onOpenCreatorPalette = { showCreatorColorPalette = true }
-                        )
-                    }
                     ThreeDotSheetSection.NONE -> Unit
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
             }
         }
-    }
-
-    if (showCreatorColorPalette) {
-        ColorPalettePickerDialog(
-            initialArgb = settings.creatorViewColorArgb,
-            onColorSelected = { argb ->
-                viewModel.setCreatorViewColorArgb(argb)
-                showCreatorColorPalette = false
-            },
-            onDismiss = { showCreatorColorPalette = false }
-        )
     }
 
     if (showExportDialog) {
@@ -1528,214 +1530,7 @@ fun EditorScreen(
     }
 }
 
-@Composable
-private fun EditorSettingsSheetContent(
-    tabHideEnabled: Boolean,
-    hiddenTabIds: Set<String>,
-    creatorViewEnabled: Boolean,
-    creatorViewColorArgb: Long,
-    onToggleTabHide: (Boolean) -> Unit,
-    onUnhideTab: (String) -> Unit,
-    onToggleCreatorView: (Boolean) -> Unit,
-    onSelectCreatorColor: (Long) -> Unit,
-    onOpenCreatorPalette: () -> Unit
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Tab Hide & Unhide Section
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Hold Tab to Hide (1.3s)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Press & hold any editor tab for 1.3 seconds to hide it",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = tabHideEnabled,
-                        onCheckedChange = onToggleTabHide,
-                        modifier = Modifier.testTag("settings_hide_tabs_switch")
-                    )
-                }
 
-                if (hiddenTabIds.isNotEmpty()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                    Text(
-                        text = "Hidden Tabs (${hiddenTabIds.size})",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    hiddenTabIds.sorted().forEach { tabId ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = tabLabelForId(tabId),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium
-                            )
-                            IconButton(
-                                onClick = { onUnhideTab(tabId) },
-                                modifier = Modifier.testTag("unhide_tab_$tabId")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Visibility,
-                                    contentDescription = "Unhide ${tabLabelForId(tabId)}",
-                                    tint = StudioAzure
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Text(
-                        text = "No tabs are currently hidden.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        // Creator View Section
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Creator View",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Isolate selected layer & option panel over chroma mask",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = creatorViewEnabled,
-                        onCheckedChange = onToggleCreatorView,
-                        modifier = Modifier.testTag("settings_creator_view_switch")
-                    )
-                }
-
-                Text(
-                    text = "Mask Color",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                val presets = listOf(
-                    0xFF00FF00L to "creator_color_green",
-                    0xFF000000L to "creator_color_black",
-                    0xFFFFFFFFL to "creator_color_white",
-                    0xFF007AFFL to "creator_color_blue",
-                    0xFFFF00FFL to "creator_color_magenta",
-                    0xFFFF3B30L to "creator_color_red"
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    presets.forEach { (argb, tag) ->
-                        val selected = creatorViewColorArgb == argb
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color(argb.toInt()))
-                                .border(
-                                    width = if (selected) 3.dp else 1.dp,
-                                    color = if (selected) StudioAmber else MaterialTheme.colorScheme.outline,
-                                    shape = CircleShape
-                                )
-                                .clickable { onSelectCreatorColor(argb) }
-                                .testTag(tag),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "Selected Mask Color",
-                                    tint = if (argb == 0xFFFFFFFFL || argb == 0xFF00FF00L) Color.Black else Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                    IconButton(
-                        onClick = onOpenCreatorPalette,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer)
-                            .testTag("creator_color_palette")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Palette,
-                            contentDescription = "Custom Mask Color Palette",
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun tabLabelForId(tabId: String): String = when (tabId) {
-    "top_delete" -> "Delete"
-    "top_corner_pin" -> "Corner Pin"
-    "top_filter" -> "Filter"
-    "top_crop" -> "Crop"
-    "top_lock_s" -> "Stretch (S)"
-    "top_lock_z" -> "Zoom (Z)"
-    "top_lock_r" -> "Rotate (R)"
-    "top_lock_p" -> "Move (P)"
-    "dock_color" -> "Color"
-    "dock_font" -> "Font"
-    "dock_rotate" -> "Rotate"
-    "dock_adjust" -> "Adjust"
-    "dock_photo" -> "Photo"
-    "dock_text_plus" -> "Text+"
-    else -> tabId
-}
 
 @Composable
 private fun FloatingCanvasCornerButton(

@@ -45,7 +45,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -71,10 +70,8 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 private val OUTLINE_TAB_MODES = listOf(
-    LayerAccentMode.NONE,
     LayerAccentMode.OUTLINE,
-    LayerAccentMode.BACKGROUND,
-    LayerAccentMode.SHADOW
+    LayerAccentMode.BACKGROUND
 )
 
 @Composable
@@ -116,7 +113,8 @@ fun OutlineToolPanel(
             .testTag("outline_tool_panel"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (!isEditingDetail || activeUiMode == LayerAccentMode.NONE) {
+        val isSupportedOutlineTabMode = activeUiMode == LayerAccentMode.OUTLINE || activeUiMode == LayerAccentMode.BACKGROUND
+        if (!isEditingDetail || !isSupportedOutlineTabMode) {
             val rows = remember { OUTLINE_TAB_MODES.chunked(2) }
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -133,21 +131,13 @@ fun OutlineToolPanel(
                                 mode = mode,
                                 selected = isSelected,
                                 onClick = {
-                                    if (mode == LayerAccentMode.NONE) {
-                                        isEditingDetail = false
+                                    if (!isSelected) {
                                         onUpdateEffectStyleTransient { prev ->
-                                            prev.copy(accent = prev.accent.copy(mode = LayerAccentMode.NONE))
+                                            prev.copy(accent = defaultOutlineTabAccent(mode))
                                         }
                                         onEndTransaction()
-                                    } else {
-                                        if (!isSelected) {
-                                            onUpdateEffectStyleTransient { prev ->
-                                                prev.copy(accent = defaultOutlineTabAccent(mode))
-                                            }
-                                            onEndTransaction()
-                                        }
-                                        isEditingDetail = true
                                     }
+                                    isEditingDetail = true
                                 },
                                 modifier = Modifier.weight(1f)
                             )
@@ -159,7 +149,6 @@ fun OutlineToolPanel(
             val modeTitle = when (activeUiMode) {
                 LayerAccentMode.OUTLINE -> "Outline"
                 LayerAccentMode.BACKGROUND -> "Background"
-                LayerAccentMode.SHADOW -> "Shadow"
                 else -> "Outline"
             }
 
@@ -369,60 +358,6 @@ fun OutlineToolPanel(
                         )
                     }
 
-                    LayerAccentMode.SHADOW -> {
-                        UnboundedValueSliderRow(
-                            label = "Spread",
-                            value = currentAccent.shadowSpread.coerceAtLeast(0f),
-                            defaultMaxRange = 60f,
-                            minVal = 0f,
-                            step = 2f,
-                            sliderTag = "outline_shadow_spread_slider",
-                            onValueChange = { s ->
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(
-                                        accent = prev.accent.copy(
-                                            mode = LayerAccentMode.SHADOW,
-                                            shadowSpread = s.coerceAtLeast(0f),
-                                            shadowDistance = 0f
-                                        )
-                                    )
-                                }
-                            },
-                            onCommit = onEndTransaction
-                        )
-
-                        UnboundedValueSliderRow(
-                            label = "Stroke",
-                            value = currentAccent.shadowBlur.coerceAtLeast(0f),
-                            defaultMaxRange = 60f,
-                            minVal = 0f,
-                            step = 2f,
-                            sliderTag = "outline_shadow_stroke_slider",
-                            onValueChange = { b ->
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(
-                                        accent = prev.accent.copy(
-                                            mode = LayerAccentMode.SHADOW,
-                                            shadowBlur = b.coerceAtLeast(0f)
-                                        )
-                                    )
-                                }
-                            },
-                            onCommit = onEndTransaction
-                        )
-
-                        OpacityPercentSliderRow(
-                            opacity = currentAccent.accentOpacity,
-                            sliderTag = "outline_shadow_opacity_slider",
-                            onOpacityChange = { op ->
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(accent = prev.accent.copy(accentOpacity = op))
-                                }
-                            },
-                            onCommit = onEndTransaction
-                        )
-                    }
-
                     else -> Unit
                 }
 
@@ -483,7 +418,6 @@ fun OutlineToolPanel(
 
 private fun defaultOutlineTabAccent(mode: LayerAccentMode): LayerAccentStyle {
     return when (mode) {
-        LayerAccentMode.NONE -> LayerAccentStyle(mode = LayerAccentMode.NONE)
         LayerAccentMode.OUTLINE -> LayerAccentStyle(
             mode = LayerAccentMode.OUTLINE,
             outlineWidth = 4f,
@@ -500,14 +434,6 @@ private fun defaultOutlineTabAccent(mode: LayerAccentMode): LayerAccentStyle {
             bgPaddingRight = 0f,
             bgPaddingTop = 0f,
             bgPaddingBottom = 0f
-        )
-        LayerAccentMode.SHADOW -> LayerAccentStyle(
-            mode = LayerAccentMode.SHADOW,
-            accentColorArgb = 0xFF000000L,
-            accentOpacity = 1f,
-            shadowSpread = 10f,
-            shadowBlur = 12f,
-            shadowDistance = 0f
         )
         else -> LayerAccentStyle(mode = LayerAccentMode.NONE)
     }
@@ -739,14 +665,6 @@ private fun OutlineModeCard(
         contentAlignment = Alignment.Center
     ) {
         when (mode) {
-            LayerAccentMode.NONE -> {
-                Text(
-                    text = "None",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFA0A7B3)
-                )
-            }
             LayerAccentMode.OUTLINE -> {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
@@ -830,25 +748,10 @@ private fun OutlineModeCard(
                     )
                 }
             }
-            LayerAccentMode.SHADOW -> {
-                Text(
-                    text = "Shadow",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.95f),
-                            offset = Offset(0f, 0f),
-                            blurRadius = 10f
-                        )
-                    )
-                )
-            }
             else -> Unit
         }
 
-        if (selected && mode != LayerAccentMode.NONE) {
+        if (selected) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)

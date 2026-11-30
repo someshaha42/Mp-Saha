@@ -212,13 +212,14 @@ fun FontBrowserToolPanel(
     onOpenFullFontLibrary: () -> Unit,
     importProgress: FontImportProgress = FontImportProgress(),
     onDeleteFont: ((String) -> Unit)? = null,
-    onClearImportStatus: () -> Unit = {}
+    onClearImportStatus: () -> Unit = {},
+    modifier: Modifier = Modifier
 ) {
     val activeFontId = selectedTextLayer?.fontId ?: selectedFontId
     val previewColor = MaterialTheme.colorScheme.onSurface
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -295,13 +296,13 @@ fun FontBrowserToolPanel(
             }
         }
 
-        // Vertical font list: shows real font name + specimen preview of how the font looks (no canvas text preview)
+        // Preview-only vertical font list: renders specimen preview cleanly so multiple fonts fit simultaneously
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(180.dp),
+                .weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(vertical = 2.dp)
+            contentPadding = PaddingValues(top = 2.dp, bottom = 6.dp)
         ) {
             items(
                 items = fontsRecentToOld,
@@ -328,58 +329,47 @@ fun FontBrowserToolPanel(
                             color = if (isSelected) StudioAzure else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
                             shape = RoundedCornerShape(12.dp)
                         )
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable { onSelectFont(font.id) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
                         .testTag("editor_font_item_${font.fileName}")
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = font.displayName,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSelected) StudioAzure else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (font.source == FontSource.IMPORTED && !font.isDefaultMandatory && onDeleteFont != null) {
-                                    IconButton(
-                                        onClick = { onDeleteFont(font.id) },
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.DeleteOutline,
-                                            contentDescription = "Delete Font",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                                if (isSelected) {
-                                    Icon(
-                                        Icons.Rounded.CheckCircle,
-                                        contentDescription = "Selected",
-                                        tint = StudioAzure,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         FontSpecimenText(
                             fontId = font.id,
                             text = samplePreview,
                             renderEngine = renderEngine,
                             color = previewColor,
                             fontSize = 20.sp,
-                            maxLines = 1
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
                         )
+                        if (font.source == FontSource.IMPORTED && !font.isDefaultMandatory && onDeleteFont != null) {
+                            IconButton(
+                                onClick = { onDeleteFont(font.id) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Delete Font",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        if (isSelected) {
+                            Icon(
+                                Icons.Rounded.CheckCircle,
+                                contentDescription = "Selected",
+                                tint = StudioAzure,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }

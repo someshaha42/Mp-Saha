@@ -11,12 +11,6 @@ import android.graphics.RadialGradient
 import android.graphics.Rect as AndroidRect
 import android.graphics.RectF
 import android.graphics.Shader
-import android.os.Build
-import android.os.SystemClock
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
-import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -206,6 +200,7 @@ fun EditorCanvasViewport(
     val liveLocks by rememberUpdatedState(transformLocks)
     val liveEditingFillMedia by rememberUpdatedState(isEditingFillMedia)
     val liveCornerPinMode by rememberUpdatedState(isCornerPinMode)
+    val viewportDensity = LocalDensity.current.density
 
     BoxWithConstraints(
         modifier = modifier
@@ -315,37 +310,151 @@ fun EditorCanvasViewport(
                                 }
                             }
                         }
-                        // Unified Main-pass: quick-tap empty canvas to dismiss selection (never move object from empty space)
+                        // Unified Main-pass:
+                        // - Quick-tap empty canvas dismisses selection
+                        // - Single-finger drag anywhere on canvas/screen moves the currently selected layer smoothly 1:1 along one locked cardinal axis
                         .pointerInput(isZoomMode, isEyedropperActive, isCropMode, isCornerPinMode) {
+                            val safeDensity = viewportDensity.coerceAtLeast(1f)
+                            val initialDragSlopPx = (6f * safeDensity).coerceAtLeast(4f)
+                            val axisSwitchThresholdPx = (20f * safeDensity).coerceAtLeast(14f)
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+                                var activeId = down.id
                                 var totalPan = Offset.Zero
-                                var pastSlop = false
+                                var pastDragSlop = false
+                                var pastTapSlop = false
                                 var childConsumedOrMulti = down.isConsumed
                                 var releasedChange: PointerInputChange? = null
-                                while (true) {
-                                    val event = awaitPointerEvent(pass = PointerEventPass.Main)
-                                    if (event.changes.count { it.pressed } >= 2 || event.changes.any { it.isConsumed }) {
-                                        childConsumedOrMulti = true
-                                        break
-                                    }
-                                    val active = event.changes.firstOrNull { it.id == down.id }
-                                        ?: event.changes.firstOrNull()
-                                    if (active == null || !active.pressed) {
-                                        if (active != null && !active.isConsumed) {
-                                            releasedChange = active
+                                var gestureStarted = false
+                                var lockedAxis = DragAxis.NONE
+                                var switchAccumPerpPx = 0f
+
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent(pass = PointerEventPass.Main)
+                                        val pressedCount = event.changes.count { it.pressed }
+                                        if (pressedCount >= 2) {
+                                            childConsumedOrMulti = true
+                                            break
                                         }
-                                        break
+                                        if (!gestureStarted && event.changes.any { it.isConsumed }) {
+                                            childConsumedOrMulti = true
+                                            break
+                                        }
+                                        val active = event.changes.firstOrNull { it.id == activeId }
+                                            ?: event.changes.firstOrNull()
+                                        if (active == null || !active.pressed) {
+                                            if (active != null && !active.isConsumed) {
+                                                releasedChange = active
+                                            }
+                                            break
+                                        }
+                                        if (active.isConsumed) {
+                                            childConsumedOrMulti = true
+                                            break
+                                        }
+
+                                        val delta = active.position - active.previousPosition
+                                        if (delta == Offset.Zero) continue
+
+                                        val targetId = liveSelectedId
+                                        val targetLayer = liveSelectedLayer
+                                        val canDragSelectedFromViewport = allowViewportTransform &&
+                                            targetId != null &&
+                                            targetLayer != null &&
+                                            !targetLayer.locked &&
+                                            !(liveEditingFillMedia && !targetLayer.fillStyle.fillMediaUri.isNullOrBlank()) &&
+                                            !liveLocks.positionLocked
+
+                                        if (!pastDragSlop) {
+                                            totalPan += delta
+                                            val dist = totalPan.getDistance()
+                                            if (dist >= viewConfiguration.touchSlop) {
+                                                pastTapSlop = true
+                                            }
+                                            if (dist >= initialDragSlopPx) {
+                                                pastDragSlop = true
+                                                if (canDragSelectedFromViewport) {
+                                                    gestureStarted = true
+                                                    onBeginTransformTransaction()
+                                                    val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
+                                                    val safeW = canvasBoxWpx.coerceAtLeast(1f)
+                                                    val safeH = canvasBoxHpx.coerceAtLeast(1f)
+                                                    if (abs(totalPan.x) >= abs(totalPan.y)) {
+                                                        lockedAxis = DragAxis.HORIZONTAL
+                                                        val dxCanvasPx = totalPan.x / safeCanvasZ
+                                                        onTransformLayer(targetId!!, dxCanvasPx / safeW, 0f, 1f, 0f, 1f, 1f)
+                                                    } else {
+                                                        lockedAxis = DragAxis.VERTICAL
+                                                        val dyCanvasPx = totalPan.y / safeCanvasZ
+                                                        onTransformLayer(targetId!!, 0f, dyCanvasPx / safeH, 1f, 0f, 1f, 1f)
+                                                    }
+                                                    switchAccumPerpPx = 0f
+                                                    active.consume()
+                                                }
+                                            }
+                                        } else {
+                                            if (totalPan.getDistance() >= viewConfiguration.touchSlop) {
+                                                pastTapSlop = true
+                                            }
+                                            if (gestureStarted && canDragSelectedFromViewport) {
+                                                active.consume()
+                                                val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
+                                                val safeW = canvasBoxWpx.coerceAtLeast(1f)
+                                                val safeH = canvasBoxHpx.coerceAtLeast(1f)
+                                                when (lockedAxis) {
+                                                    DragAxis.HORIZONTAL -> {
+                                                        if (abs(delta.y) > abs(delta.x) * 1.4f && abs(delta.y) > 0.5f) {
+                                                            switchAccumPerpPx += delta.y
+                                                            if (abs(switchAccumPerpPx) >= axisSwitchThresholdPx) {
+                                                                lockedAxis = DragAxis.VERTICAL
+                                                                val dyCanvasPx = switchAccumPerpPx / safeCanvasZ
+                                                                onTransformLayer(targetId!!, 0f, dyCanvasPx / safeH, 1f, 0f, 1f, 1f)
+                                                                switchAccumPerpPx = 0f
+                                                            }
+                                                        } else {
+                                                            if (abs(delta.x) >= abs(delta.y)) {
+                                                                switchAccumPerpPx = 0f
+                                                            }
+                                                            if (delta.x != 0f) {
+                                                                val dxCanvasPx = delta.x / safeCanvasZ
+                                                                onTransformLayer(targetId!!, dxCanvasPx / safeW, 0f, 1f, 0f, 1f, 1f)
+                                                            }
+                                                        }
+                                                    }
+                                                    DragAxis.VERTICAL -> {
+                                                        if (abs(delta.x) > abs(delta.y) * 1.4f && abs(delta.x) > 0.5f) {
+                                                            switchAccumPerpPx += delta.x
+                                                            if (abs(switchAccumPerpPx) >= axisSwitchThresholdPx) {
+                                                                lockedAxis = DragAxis.HORIZONTAL
+                                                                val dxCanvasPx = switchAccumPerpPx / safeCanvasZ
+                                                                onTransformLayer(targetId!!, dxCanvasPx / safeW, 0f, 1f, 0f, 1f, 1f)
+                                                                switchAccumPerpPx = 0f
+                                                            }
+                                                        } else {
+                                                            if (abs(delta.y) >= abs(delta.x)) {
+                                                                switchAccumPerpPx = 0f
+                                                            }
+                                                            if (delta.y != 0f) {
+                                                                val dyCanvasPx = delta.y / safeCanvasZ
+                                                                onTransformLayer(targetId!!, 0f, dyCanvasPx / safeH, 1f, 0f, 1f, 1f)
+                                                            }
+                                                        }
+                                                    }
+                                                    DragAxis.NONE -> Unit
+                                                }
+                                            }
+                                        }
                                     }
-                                    totalPan += (active.position - active.previousPosition)
-                                    if (totalPan.getDistance() >= viewConfiguration.touchSlop) {
-                                        pastSlop = true
+                                    if (!gestureStarted && !childConsumedOrMulti && !pastTapSlop && releasedChange != null) {
+                                        releasedChange.consume()
+                                        if (!liveCornerPinMode) {
+                                            onEmptyCanvasTap()
+                                        }
                                     }
-                                }
-                                if (!childConsumedOrMulti && !pastSlop && releasedChange != null) {
-                                    releasedChange.consume()
-                                    if (!liveCornerPinMode) {
-                                        onEmptyCanvasTap()
+                                } finally {
+                                    if (gestureStarted) {
+                                        onEndTransformTransaction()
                                     }
                                 }
                             }
@@ -696,10 +805,8 @@ private fun RenderCanvasLayerNode(
     val liveCanvasZoom by rememberUpdatedState(canvasZoom)
     val liveParentScale by rememberUpdatedState(parentScale)
 
-    val triggerStepHaptic = rememberStepHapticTrigger()
-
     // Gesture-only interaction:
-    // - 1 finger on object: strictly axis-locked, stepped ("tuk-tuk") slow movement with haptic vibration per step
+    // - 1 finger: smooth 1:1 movement strictly locked to one cardinal axis at a time
     // - 2 fingers: uniform zoom ONLY (no rotation, no diagonal drift)
     val bodyGestureModifier = if (!isPreviewMirror && !isZoomMode && !isEyedropperActive && !isCornerPinMode) {
         if ((layer is GroupLayer && layer.isExpanded && parentGroup == null) || isBeingCropped) {
@@ -732,7 +839,7 @@ private fun RenderCanvasLayerNode(
                 }
                 .pointerInput(interactiveTargetId, effectiveLocked, canvasWpx, canvasHpx) {
                     if (effectiveLocked) return@pointerInput
-                    detectSteppedAxisLockedMoveOrPinchZoom(
+                    detectSmoothAxisLockedMoveOrPinchZoom(
                         density = density,
                         screenDeltaConverter = { localDelta ->
                             val t = liveTargetLayer
@@ -753,11 +860,11 @@ private fun RenderCanvasLayerNode(
                             onBeginTransformTransaction()
                         },
                         onGestureEnd = { onEndTransformTransaction() },
-                        onSteppedAxisMove = { stepScreenDx, stepScreenDy ->
+                        onAxisMove = { screenDx, screenDy ->
                             if (!liveLocks.positionLocked) {
                                 val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
-                                val dxCanvasPx = stepScreenDx / safeCanvasZ
-                                val dyCanvasPx = stepScreenDy / safeCanvasZ
+                                val dxCanvasPx = screenDx / safeCanvasZ
+                                val dyCanvasPx = screenDy / safeCanvasZ
                                 onTransformLayer(
                                     interactiveTargetId,
                                     dxCanvasPx / canvasWpx.coerceAtLeast(1f),
@@ -767,7 +874,6 @@ private fun RenderCanvasLayerNode(
                                     1f,
                                     1f
                                 )
-                                triggerStepHaptic()
                             }
                         },
                         onTwoFingerZoom = { zoomFactor ->
@@ -2697,50 +2803,6 @@ private enum class DragAxis {
     VERTICAL
 }
 
-@Composable
-private fun rememberStepHapticTrigger(): () -> Unit {
-    val context = LocalContext.current
-    val view = LocalView.current
-    val vibrator = remember(context) {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            }
-        } catch (_: Throwable) {
-            null
-        }
-    }
-    val lastPulseUptime = remember { longArrayOf(0L) }
-    return remember(vibrator, view) {
-        {
-            val now = SystemClock.uptimeMillis()
-            if (now - lastPulseUptime[0] >= 18L) {
-                lastPulseUptime[0] = now
-                var vibrated = false
-                if (vibrator != null && vibrator.hasVibrator()) {
-                    try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            vibrator.vibrate(VibrationEffect.createOneShot(14L, 185))
-                        } else {
-                            @Suppress("DEPRECATION")
-                            vibrator.vibrate(14L)
-                        }
-                        vibrated = true
-                    } catch (_: Throwable) {
-                        vibrated = false
-                    }
-                }
-                if (!vibrated) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                }
-            }
-        }
-    }
-}
-
 private fun containsLayerId(layer: EditorLayer, targetId: String?): Boolean {
     if (targetId == null) return false
     if (layer.id == targetId) return true
@@ -2785,24 +2847,22 @@ private fun computeEffectiveNormalizedRect(
 }
 
 /**
- * Stepped, Strictly Axis-Locked 1-Finger Move + 2-Finger Pinch Zoom Only:
- * - 1 finger touching & dragging on the object locks onto Horizontal OR Vertical (never moving diagonally)
- *   and steps the object in small discrete increments ("tuk-tuk") proportional to hand speed with haptic feedback.
+ * Smooth, Strictly Axis-Locked 1-Finger Move + 2-Finger Pinch Zoom Only:
+ * - 1 finger moves smoothly 1:1 with finger velocity while strictly locked onto ONE cardinal direction
+ *   (Horizontal OR Vertical; never diagonal / two axes simultaneously).
  * - 2 fingers scale/zoom ONLY (rotation and 2-finger pan are completely disabled).
  */
-private suspend fun PointerInputScope.detectSteppedAxisLockedMoveOrPinchZoom(
+private suspend fun PointerInputScope.detectSmoothAxisLockedMoveOrPinchZoom(
     density: Float,
     screenDeltaConverter: (localDelta: Offset) -> Offset,
     onGestureStart: () -> Unit,
     onGestureEnd: () -> Unit,
-    onSteppedAxisMove: (stepScreenDx: Float, stepScreenDy: Float) -> Unit,
+    onAxisMove: (screenDx: Float, screenDy: Float) -> Unit,
     onTwoFingerZoom: (zoomFactor: Float) -> Unit
 ) {
     val safeDensity = density.coerceAtLeast(1f)
     val initialSlopScreenPx = (6f * safeDensity).coerceAtLeast(4f)
-    val fingerStepScreenPx = (9f * safeDensity).coerceAtLeast(6f)
-    val objectStepScreenPx = (3f * safeDensity).coerceAtLeast(2f)
-    val axisSwitchThresholdPx = (24f * safeDensity).coerceAtLeast(16f)
+    val axisSwitchThresholdPx = (20f * safeDensity).coerceAtLeast(14f)
 
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -2813,31 +2873,7 @@ private suspend fun PointerInputScope.detectSteppedAxisLockedMoveOrPinchZoom(
         var lockedAxis = DragAxis.NONE
         var overSlopScreenX = 0f
         var overSlopScreenY = 0f
-        var accumXScreenPx = 0f
-        var accumYScreenPx = 0f
         var switchAccumPerpPx = 0f
-
-        fun flushSteps() {
-            when (lockedAxis) {
-                DragAxis.HORIZONTAL -> {
-                    val steps = (abs(accumXScreenPx) / fingerStepScreenPx).toInt()
-                    if (steps > 0) {
-                        val sign = if (accumXScreenPx > 0f) 1f else -1f
-                        accumXScreenPx -= sign * steps * fingerStepScreenPx
-                        onSteppedAxisMove(sign * steps * objectStepScreenPx, 0f)
-                    }
-                }
-                DragAxis.VERTICAL -> {
-                    val steps = (abs(accumYScreenPx) / fingerStepScreenPx).toInt()
-                    if (steps > 0) {
-                        val sign = if (accumYScreenPx > 0f) 1f else -1f
-                        accumYScreenPx -= sign * steps * fingerStepScreenPx
-                        onSteppedAxisMove(0f, sign * steps * objectStepScreenPx)
-                    }
-                }
-                DragAxis.NONE -> Unit
-            }
-        }
 
         try {
             while (true) {
@@ -2849,8 +2885,6 @@ private suspend fun PointerInputScope.detectSteppedAxisLockedMoveOrPinchZoom(
                     lockedAxis = DragAxis.NONE
                     overSlopScreenX = 0f
                     overSlopScreenY = 0f
-                    accumXScreenPx = 0f
-                    accumYScreenPx = 0f
                     switchAccumPerpPx = 0f
                     twoFingerZooming = true
                     if (event.changes.none { it.isConsumed }) {
@@ -2895,51 +2929,53 @@ private suspend fun PointerInputScope.detectSteppedAxisLockedMoveOrPinchZoom(
                         }
                         if (abs(overSlopScreenX) >= abs(overSlopScreenY)) {
                             lockedAxis = DragAxis.HORIZONTAL
-                            accumXScreenPx = overSlopScreenX
-                            accumYScreenPx = 0f
+                            onAxisMove(overSlopScreenX, 0f)
                         } else {
                             lockedAxis = DragAxis.VERTICAL
-                            accumYScreenPx = overSlopScreenY
-                            accumXScreenPx = 0f
+                            onAxisMove(0f, overSlopScreenY)
                         }
                         switchAccumPerpPx = 0f
                         change.consume()
-                        flushSteps()
                     }
                 } else {
                     change.consume()
                     when (lockedAxis) {
                         DragAxis.HORIZONTAL -> {
-                            accumXScreenPx += screenDelta.x
                             if (abs(screenDelta.y) > abs(screenDelta.x) * 1.4f && abs(screenDelta.y) > 0.5f) {
                                 switchAccumPerpPx += screenDelta.y
                                 if (abs(switchAccumPerpPx) >= axisSwitchThresholdPx) {
                                     lockedAxis = DragAxis.VERTICAL
-                                    accumYScreenPx = switchAccumPerpPx
-                                    accumXScreenPx = 0f
+                                    onAxisMove(0f, switchAccumPerpPx)
                                     switchAccumPerpPx = 0f
                                 }
-                            } else if (abs(screenDelta.x) >= abs(screenDelta.y)) {
-                                switchAccumPerpPx = 0f
+                            } else {
+                                if (abs(screenDelta.x) >= abs(screenDelta.y)) {
+                                    switchAccumPerpPx = 0f
+                                }
+                                if (screenDelta.x != 0f) {
+                                    onAxisMove(screenDelta.x, 0f)
+                                }
                             }
                         }
                         DragAxis.VERTICAL -> {
-                            accumYScreenPx += screenDelta.y
                             if (abs(screenDelta.x) > abs(screenDelta.y) * 1.4f && abs(screenDelta.x) > 0.5f) {
                                 switchAccumPerpPx += screenDelta.x
                                 if (abs(switchAccumPerpPx) >= axisSwitchThresholdPx) {
                                     lockedAxis = DragAxis.HORIZONTAL
-                                    accumXScreenPx = switchAccumPerpPx
-                                    accumYScreenPx = 0f
+                                    onAxisMove(switchAccumPerpPx, 0f)
                                     switchAccumPerpPx = 0f
                                 }
-                            } else if (abs(screenDelta.y) >= abs(screenDelta.x)) {
-                                switchAccumPerpPx = 0f
+                            } else {
+                                if (abs(screenDelta.y) >= abs(screenDelta.x)) {
+                                    switchAccumPerpPx = 0f
+                                }
+                                if (screenDelta.y != 0f) {
+                                    onAxisMove(0f, screenDelta.y)
+                                }
                             }
                         }
                         DragAxis.NONE -> Unit
                     }
-                    flushSteps()
                 }
             }
         } finally {
