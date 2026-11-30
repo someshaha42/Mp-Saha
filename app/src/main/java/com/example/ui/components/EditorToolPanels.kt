@@ -2695,12 +2695,12 @@ fun SpacingToolPanel(
                         Text(String.format(java.util.Locale.US, "%.2f", activeStyle.letterSpacing), style = MaterialTheme.typography.bodySmall)
                     }
                     Slider(
-                        value = activeStyle.letterSpacing,
+                        value = activeStyle.letterSpacing.coerceIn(-0.04f, 2.0f),
                         onValueChange = { newVal ->
                             onUpdateTextLayerTransient { it.copy(letterSpacing = newVal) }
                         },
                         onValueChangeFinished = onEndTransaction,
-                        valueRange = -0.5f..2.0f,
+                        valueRange = -0.04f..2.0f,
                         modifier = Modifier.testTag("letter_spacing_slider")
                     )
                 }
@@ -2753,12 +2753,12 @@ fun LineSpacingToolPanel(
             Text(String.format(java.util.Locale.US, "%.2f", activeStyle.lineSpacingMultiplier), style = MaterialTheme.typography.bodySmall)
         }
         Slider(
-            value = activeStyle.lineSpacingMultiplier,
+            value = activeStyle.lineSpacingMultiplier.coerceIn(0.95f, 3.0f),
             onValueChange = { newVal ->
                 onUpdateTextLayerTransient { it.copy(lineSpacingMultiplier = newVal) }
             },
             onValueChangeFinished = onEndTransaction,
-            valueRange = 0.8f..3.0f,
+            valueRange = 0.95f..3.0f,
             modifier = Modifier.testTag("line_spacing_slider")
         )
     }

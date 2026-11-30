@@ -509,7 +509,7 @@ class MediaStorageManager(private val context: Context) {
                         canvas = canvas,
                         layer = layer.copy(opacity = effectiveOpacity),
                         effectiveFontSizePx = effPx * renderScale,
-                        maxWidthPx = ((exactWrapWpx ?: (measured.widthPx + 4f)).coerceAtMost(maxBoxW)) * renderScale,
+                        maxWidthPx = maxBoxW * renderScale,
                         emojiSourceMode = document.emojiSourceMode,
                         appEmojiFontId = document.appEmojiFontId,
                         exactWrapWidthPx = exactWrapWpx?.times(renderScale)
@@ -547,7 +547,7 @@ class MediaStorageManager(private val context: Context) {
                         canvas = tc,
                         layer = layer.copy(opacity = 1f),
                         effectiveFontSizePx = effPx * texScale,
-                        maxWidthPx = ((exactWrapWpx ?: (measured.widthPx + 4f)).coerceAtMost(maxBoxW)) * texScale,
+                        maxWidthPx = maxBoxW * texScale,
                         emojiSourceMode = document.emojiSourceMode,
                         appEmojiFontId = document.appEmojiFontId,
                         exactWrapWidthPx = exactWrapWpx?.times(texScale)

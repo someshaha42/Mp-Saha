@@ -142,12 +142,17 @@ object PresetStyleRenderer {
         alignment: Layout.Alignment,
         fontSizePx: Float,
         layerAlpha: Int,
-        preset: TextStylePreset
+        preset: TextStylePreset,
+        lineSpacingMultiplier: Float = 1.0f
     ) {
+        val safeLineMult = lineSpacingMultiplier.coerceAtLeast(0.95f)
         val staticLayout = StaticLayout.Builder
             .obtain(styledText, 0, styledText.length, basePaint, layoutWidth)
             .setAlignment(alignment)
-            .setIncludePad(true)
+            .setLineSpacing(0f, safeLineMult)
+            .setIncludePad(false)
+            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
             .build()
 
         drawStyledTextInternal(
@@ -857,7 +862,9 @@ object PresetStyleRenderer {
         return StaticLayout.Builder
             .obtain(styledText, 0, styledText.length, paint, layoutWidth)
             .setAlignment(alignment)
-            .setIncludePad(true)
+            .setIncludePad(false)
+            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
             .build()
     }
 

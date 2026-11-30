@@ -1581,131 +1581,49 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         beginTransformTransaction()
 
-        val posSnapEnterNorm = 0.016f
-        val posSnapReleaseNorm = 0.045f
-        val rotSnapEnterDeg = 3.5f
-        val rotSnapReleaseDeg = 9.5f
-
         var updatedLayerOffsetX = targetLayer.offsetXNorm
         var updatedLayerOffsetY = targetLayer.offsetYNorm
+        var updatedLayerRot = targetLayer.rotationDeg
         val isMovingPos = effDx != 0f || effDy != 0f
         val isRotating = effRotDelta != 0f
 
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, layerId) { layer ->
                 if (!layer.locked) {
-                    val nextX = if (effDx != 0f || (snapXLocked && effDy != 0f)) {
-                        if (snapXLocked) {
-                            snapXEscape += effDx
-                            if (abs(snapXEscape) >= posSnapReleaseNorm) {
-                                val breakSign = sign(snapXEscape).let { if (it == 0f) 1f else it }
-                                snapXLocked = false
-                                snapXEscape = 0f
-                                (breakSign * (posSnapEnterNorm + 0.004f)).coerceIn(-0.98f, 0.98f)
-                            } else {
-                                0f
-                            }
-                        } else {
-                            val rawX = (layer.offsetXNorm + effDx).coerceIn(-0.98f, 0.98f)
-                            val crossedZero = ((layer.offsetXNorm < 0f && rawX >= 0f) || (layer.offsetXNorm > 0f && rawX <= 0f)) && abs(effDx) < 0.08f
-                            if (abs(rawX) <= posSnapEnterNorm || crossedZero) {
-                                snapXLocked = true
-                                snapXEscape = 0f
-                                0f
-                            } else {
-                                rawX
-                            }
-                        }
-                    } else {
-                        layer.offsetXNorm
-                    }
-
-                    val nextY = if (effDy != 0f || (snapYLocked && effDx != 0f)) {
-                        if (snapYLocked) {
-                            snapYEscape += effDy
-                            if (abs(snapYEscape) >= posSnapReleaseNorm) {
-                                val breakSign = sign(snapYEscape).let { if (it == 0f) 1f else it }
-                                snapYLocked = false
-                                snapYEscape = 0f
-                                (breakSign * (posSnapEnterNorm + 0.004f)).coerceIn(-0.98f, 0.98f)
-                            } else {
-                                0f
-                            }
-                        } else {
-                            val rawY = (layer.offsetYNorm + effDy).coerceIn(-0.98f, 0.98f)
-                            val crossedZero = ((layer.offsetYNorm < 0f && rawY >= 0f) || (layer.offsetYNorm > 0f && rawY <= 0f)) && abs(effDy) < 0.08f
-                            if (abs(rawY) <= posSnapEnterNorm || crossedZero) {
-                                snapYLocked = true
-                                snapYEscape = 0f
-                                0f
-                            } else {
-                                rawY
-                            }
-                        }
-                    } else {
-                        layer.offsetYNorm
-                    }
-
+                    val nextX = (layer.offsetXNorm + effDx).coerceIn(-0.98f, 0.98f)
+                    val nextY = (layer.offsetYNorm + effDy).coerceIn(-0.98f, 0.98f)
                     val nextRot = if (effRotDelta != 0f) {
-                        val currentSnap = snapRotTarget
-                        if (currentSnap != null) {
-                            snapRotEscape += effRotDelta
-                            if (abs(snapRotEscape) >= rotSnapReleaseDeg) {
-                                val breakSign = sign(snapRotEscape).let { if (it == 0f) 1f else it }
-                                snapRotTarget = null
-                                snapRotEscape = 0f
-                                normalizeAngle180(currentSnap + breakSign * (rotSnapEnterDeg + 1.0f))
-                            } else {
-                                currentSnap
-                            }
-                        } else {
-                            val prevNorm = normalizeAngle180(layer.rotationDeg)
-                            val rawNorm = normalizeAngle180(layer.rotationDeg + effRotDelta)
-                            val cardinals = floatArrayOf(0f, 90f, -90f, 180f)
-                            var matchedTarget: Float? = null
-                            for (target in cardinals) {
-                                val diffRaw = shortestAngleDiffDeg(rawNorm, target)
-                                val diffPrev = shortestAngleDiffDeg(prevNorm, target)
-                                val crossed = abs(effRotDelta) < 12f &&
-                                    ((diffPrev < 0f && diffRaw >= 0f) || (diffPrev > 0f && diffRaw <= 0f)) &&
-                                    abs(diffPrev) < 16f && abs(diffRaw) < 16f
-                                if (abs(diffRaw) <= rotSnapEnterDeg || crossed) {
-                                    matchedTarget = target
-                                    break
-                                }
-                            }
-                            if (matchedTarget != null) {
-                                snapRotTarget = matchedTarget
-                                snapRotEscape = 0f
-                                matchedTarget
-                            } else {
-                                rawNorm
-                            }
-                        }
+                        normalizeAngle180(layer.rotationDeg + effRotDelta)
                     } else {
                         layer.rotationDeg
                     }
 
                     updatedLayerOffsetX = nextX
                     updatedLayerOffsetY = nextY
+                    updatedLayerRot = nextRot
 
                     layer.withBaseTransform(
                         offsetXNorm = nextX,
                         offsetYNorm = nextY,
                         scale = (layer.scale * effScaleFactor).coerceIn(0.05f, 100f),
-                        stretchX = (layer.stretchX * effStretchX).coerceIn(0.15f, 8f),
-                        stretchY = (layer.stretchY * effStretchY).coerceIn(0.15f, 8f),
+                        stretchX = (layer.stretchX * effStretchX).coerceIn(0.25f, 8f),
+                        stretchY = (layer.stretchY * effStretchY).coerceIn(0.25f, 8f),
                         rotationDeg = nextRot
                     )
                 } else layer
             }
         )
 
+        val cardinals = floatArrayOf(0f, 90f, -90f, 180f)
+        val rotGuide = if (isRotating) {
+            cardinals.firstOrNull { abs(shortestAngleDiffDeg(updatedLayerRot, it)) <= 1.2f }
+        } else null
+
         _snapGuides.value = CanvasSnapGuidesState(
             isTransforming = isMovingPos || isRotating,
-            verticalCenterSnapped = isMovingPos && snapXLocked,
-            horizontalCenterSnapped = isMovingPos && snapYLocked,
-            rotationSnappedDeg = if (isRotating) snapRotTarget else null,
+            verticalCenterSnapped = isMovingPos && abs(updatedLayerOffsetX) <= 0.008f,
+            horizontalCenterSnapped = isMovingPos && abs(updatedLayerOffsetY) <= 0.008f,
+            rotationSnappedDeg = rotGuide,
             snappedLayerOffsetXNorm = updatedLayerOffsetX,
             snappedLayerOffsetYNorm = updatedLayerOffsetY
         )
@@ -1771,23 +1689,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val effPx = targetLayer.fontSizeSp * density
         val maxBoxW = (safeCanvasW * 0.92f).coerceAtLeast(64f)
         val doc = _document.value
-        val unwrappedBounds = fontRenderEngine.measureTextLayerBounds(
+        val minWrapPx = fontRenderEngine.measureMinCharWidthPx(targetLayer, effPx)
+        val unwrappedAdvanceW = fontRenderEngine.measureUnwrappedWidthPx(
             layer = targetLayer,
             effectiveFontSizePx = effPx,
             maxWidthPx = maxBoxW,
             emojiSourceMode = doc.emojiSourceMode,
-            appEmojiFontId = doc.appEmojiFontId,
-            exactWrapWidthPx = null
+            appEmojiFontId = doc.appEmojiFontId
         )
-        val minWrapPx = 24f
-        val maxWrapPx = maxOf(unwrappedBounds.widthPx, minWrapPx).coerceAtMost(maxBoxW)
-        val minWrapNorm = (minWrapPx / safeCanvasW).coerceIn(0.01f, 0.25f)
+        val maxWrapPx = maxOf(unwrappedAdvanceW, minWrapPx).coerceAtMost(maxBoxW)
+        val minWrapNorm = (minWrapPx / safeCanvasW).coerceIn(0.01f, 0.5f)
         val maxWrapNorm = (maxWrapPx / safeCanvasW).coerceIn(minWrapNorm, 0.92f)
 
+        val isCenteredReflow = signX == 0f
         val scaleXEff = (targetLayer.scale * targetLayer.stretchX).coerceAtLeast(0.05f)
         val rawCurrentWrapPx = targetLayer.wrapWidthNorm?.let { it * safeCanvasW } ?: maxWrapPx
         val currentWrapWpx = rawCurrentWrapPx.coerceIn(minWrapPx, maxWrapPx)
-        val deltaBoxPx = (screenLocalDeltaX / scaleXEff) * signX
+        val deltaBoxPx = if (isCenteredReflow) {
+            (screenLocalDeltaX / scaleXEff) * 2f
+        } else {
+            (screenLocalDeltaX / scaleXEff) * signX
+        }
         val nextWrapPx = (currentWrapWpx + deltaBoxPx).coerceIn(minWrapPx, maxWrapPx)
         val nextWrapNorm: Float? = if (nextWrapPx >= maxWrapPx - 0.5f && deltaBoxPx >= 0f) {
             null
@@ -1795,22 +1717,29 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             (nextWrapPx / safeCanvasW).coerceIn(minWrapNorm, maxWrapNorm)
         }
 
-        val newExactWrapPx = nextWrapNorm?.let { (it * safeCanvasW).coerceIn(minWrapPx, maxBoxW) }
-        val newBounds = fontRenderEngine.measureTextLayerBounds(
-            layer = targetLayer,
-            effectiveFontSizePx = effPx,
-            maxWidthPx = maxBoxW,
-            emojiSourceMode = doc.emojiSourceMode,
-            appEmojiFontId = doc.appEmojiFontId,
-            exactWrapWidthPx = newExactWrapPx
-        )
-        val oldVisualW = boxWpx.coerceAtLeast(minWrapPx)
-        val newVisualW = newBounds.widthPx.coerceAtLeast(minWrapPx)
-        val actualDeltaDispW = (newVisualW - oldVisualW) * scaleXEff
-        val shiftLocalX = signX * (actualDeltaDispW * 0.5f)
-        val rad = Math.toRadians(targetLayer.rotationDeg.toDouble())
-        val dxCanvasPx = (shiftLocalX * cos(rad)).toFloat()
-        val dyCanvasPx = (shiftLocalX * sin(rad)).toFloat()
+        val dxCanvasPx: Float
+        val dyCanvasPx: Float
+        if (isCenteredReflow) {
+            dxCanvasPx = 0f
+            dyCanvasPx = 0f
+        } else {
+            val newExactWrapPx = nextWrapNorm?.let { (it * safeCanvasW).coerceIn(minWrapPx, maxBoxW) }
+            val newBounds = fontRenderEngine.measureTextLayerBounds(
+                layer = targetLayer,
+                effectiveFontSizePx = effPx,
+                maxWidthPx = maxBoxW,
+                emojiSourceMode = doc.emojiSourceMode,
+                appEmojiFontId = doc.appEmojiFontId,
+                exactWrapWidthPx = newExactWrapPx
+            )
+            val oldVisualW = boxWpx.coerceAtLeast(minWrapPx)
+            val newVisualW = newBounds.widthPx.coerceAtLeast(minWrapPx)
+            val actualDeltaDispW = (newVisualW - oldVisualW) * scaleXEff
+            val shiftLocalX = signX * (actualDeltaDispW * 0.5f)
+            val rad = Math.toRadians(targetLayer.rotationDeg.toDouble())
+            dxCanvasPx = (shiftLocalX * cos(rad)).toFloat()
+            dyCanvasPx = (shiftLocalX * sin(rad)).toFloat()
+        }
         beginTransformTransaction()
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, layerId) { layer ->
@@ -1831,7 +1760,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, layerId) { layer ->
                 if (layer is TextLayer && !layer.locked) {
-                    layer.copy(letterSpacing = (layer.letterSpacing + deltaEm).coerceIn(-0.5f, 2.0f))
+                    layer.copy(letterSpacing = (layer.letterSpacing + deltaEm).coerceIn(-0.04f, 2.0f))
                 } else layer
             }
         )
