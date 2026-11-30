@@ -60,7 +60,7 @@ object LayerEffectsHelper {
         val cw = (srcR - srcL).coerceAtLeast(1)
         val ch = (srcB - srcT).coerceAtLeast(1)
 
-        val grid = 96
+        val grid = 140
         val stepX = max(1, cw / grid)
         val stepY = max(1, ch / grid)
         var minNx = 1f
@@ -92,8 +92,8 @@ object LayerEffectsHelper {
             y += stepY
         }
         if (!found) return RectF(0f, 0f, 1f, 1f)
-        val padX = (stepX.toFloat() / cw.toFloat()).coerceAtLeast(1f / grid.toFloat())
-        val padY = (stepY.toFloat() / ch.toFloat()).coerceAtLeast(1f / grid.toFloat())
+        val padX = (stepX.toFloat() * 0.5f / cw.toFloat()).coerceAtLeast(0.5f / grid.toFloat())
+        val padY = (stepY.toFloat() * 0.5f / ch.toFloat()).coerceAtLeast(0.5f / grid.toFloat())
         val l = (minNx - padX).coerceIn(0f, 0.96f)
         val t = (minNy - padY).coerceIn(0f, 0.96f)
         val r = (maxNx + padX).coerceIn(l + 0.04f, 1f)

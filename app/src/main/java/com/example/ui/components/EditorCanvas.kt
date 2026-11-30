@@ -1814,8 +1814,8 @@ private fun RenderCanvasLayerNode(
                         exactWrapWidthPx = exactWrapPx
                     )
                 }
-                val boxWpx = measured.widthPx.coerceAtLeast(24f)
-                val boxHpx = measured.heightPx.coerceAtLeast(24f)
+                val boxWpx = measured.widthPx.coerceAtLeast(4f)
+                val boxHpx = measured.heightPx.coerceAtLeast(4f)
                 val boxWdp = with(LocalDensity.current) { boxWpx.toDp() }
                 val boxHdp = with(LocalDensity.current) { boxHpx.toDp() }
 
@@ -2998,8 +2998,8 @@ private fun SelectionDotHandlesOverlay(
     val invScaleY = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
     val strokeCompensation = min(invScaleX, invScaleY)
 
-    val rectW = localRect.width().coerceAtLeast(24f)
-    val rectH = localRect.height().coerceAtLeast(24f)
+    val rectW = localRect.width().coerceAtLeast(4f)
+    val rectH = localRect.height().coerceAtLeast(4f)
 
     val quadPts = LayerTransformMatrix.mapQuadForRect(
         left = localRect.left,
@@ -3064,23 +3064,38 @@ private fun SelectionDotHandlesOverlay(
     ) {
         if (!hideVisuals) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val qPath = Path().apply {
-                    moveTo(tlX, tlY)
-                    lineTo(trX, trY)
-                    lineTo(brX, brY)
-                    lineTo(blX, blY)
-                    close()
+                val sxEff = (liveLayer.scale * liveLayer.stretchX).coerceAtLeast(0.05f)
+                val syEff = (liveLayer.scale * liveLayer.stretchY).coerceAtLeast(0.05f)
+                val edgePts = listOf(
+                    Offset(tlX, tlY) to Offset(trX, trY),
+                    Offset(trX, trY) to Offset(brX, brY),
+                    Offset(brX, brY) to Offset(blX, blY),
+                    Offset(blX, blY) to Offset(tlX, tlY)
+                )
+                val outerColor = Color.Black.copy(alpha = 0.35f)
+                val innerColor = if (showPrimaryCornerActions) Color.White.copy(alpha = 0.95f) else dotColor.copy(alpha = 0.85f)
+                val outerBasePx = 2.0.dp.toPx()
+                val innerBasePx = 1.2.dp.toPx()
+                edgePts.forEach { (p1, p2) ->
+                    val dx = p2.x - p1.x
+                    val dy = p2.y - p1.y
+                    val len = hypot(dx, dy).coerceAtLeast(1f)
+                    val nx = -dy / len
+                    val ny = dx / len
+                    val edgeComp = (1f / hypot(nx * sxEff, ny * syEff).coerceAtLeast(0.05f)).coerceIn(0.01f, 4f)
+                    drawLine(
+                        color = outerColor,
+                        start = p1,
+                        end = p2,
+                        strokeWidth = outerBasePx * edgeComp
+                    )
+                    drawLine(
+                        color = innerColor,
+                        start = p1,
+                        end = p2,
+                        strokeWidth = innerBasePx * edgeComp
+                    )
                 }
-                drawPath(
-                    path = qPath,
-                    color = Color.Black.copy(alpha = 0.35f),
-                    style = Stroke(width = 2.0.dp.toPx() * strokeCompensation)
-                )
-                drawPath(
-                    path = qPath,
-                    color = if (showPrimaryCornerActions) Color.White.copy(alpha = 0.95f) else dotColor.copy(alpha = 0.85f),
-                    style = Stroke(width = 1.2.dp.toPx() * strokeCompensation)
-                )
             }
         }
 

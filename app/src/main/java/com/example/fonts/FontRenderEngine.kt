@@ -102,6 +102,23 @@ class FontRenderEngine(private val context: Context) {
         override fun sizeOf(key: GlyphCacheKey, value: CachedGlyph): Int = value.byteCount
     }
 
+    private data class TightInkCacheKey(
+        val text: String,
+        val fontId: String,
+        val fontSizeQuarterPx: Int,
+        val isBold: Boolean,
+        val isItalic: Boolean,
+        val letterSpacing: Float,
+        val wordSpacing: Float,
+        val lineSpacingMultiplier: Float,
+        val alignOrdinal: Int,
+        val layoutWidth: Int,
+        val emojiSourceModeOrdinal: Int,
+        val appEmojiFontId: String?
+    )
+
+    private val tightInkCache = object : LruCache<TightInkCacheKey, TightInkBounds>(192) {}
+
     @Volatile private var cacheHits = 0L
     @Volatile private var cacheMisses = 0L
     @Volatile private var lastRasterMs = 0.0
@@ -163,6 +180,7 @@ class FontRenderEngine(private val context: Context) {
         typefaceLru.remove(fontId)
         metadataIndex.remove(fontId)
         loadLocks.remove(fontId)
+        tightInkCache.evictAll()
         glyphCache.snapshot().keys.filter { it.fontId == fontId }.forEach { glyphCache.remove(it) }
     }
 
@@ -199,10 +217,8 @@ class FontRenderEngine(private val context: Context) {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                 this.wordSpacing = layer.wordSpacing
             }
-            if (effectiveFontSizePx > 96f) {
-                // Disable pixel-grid hinting at large sizes so vector outlines stay geometrically pure
-                this.hinting = Paint.HINTING_OFF
-            }
+            // Keep vector outlines geometrically pure across all zoom/renderScale factors
+            this.hinting = Paint.HINTING_OFF
             if (!isPureColorEmojiFont) {
                 val colorInt = layer.colorArgb.toInt()
                 this.color = colorInt
@@ -228,19 +244,41 @@ class FontRenderEngine(private val context: Context) {
     }
 
     private fun computeTightLayoutInkBounds(
+        layer: TextLayer,
         layout: StaticLayout,
         paint: TextPaint,
         rawText: String,
-        letterSpacing: Float,
-        effectiveFontSizePx: Float
+        effectiveFontSizePx: Float,
+        alignment: Layout.Alignment,
+        layoutWidth: Int,
+        emojiSourceMode: EmojiSourceMode,
+        appEmojiFontId: String?
     ): TightInkBounds {
+        val cacheKey = TightInkCacheKey(
+            text = rawText,
+            fontId = layer.fontId,
+            fontSizeQuarterPx = (effectiveFontSizePx * 4f).roundToInt(),
+            isBold = layer.isBold,
+            isItalic = layer.isItalic,
+            letterSpacing = layer.letterSpacing,
+            wordSpacing = layer.wordSpacing,
+            lineSpacingMultiplier = layer.lineSpacingMultiplier,
+            alignOrdinal = alignment.ordinal,
+            layoutWidth = layoutWidth,
+            emojiSourceModeOrdinal = emojiSourceMode.ordinal,
+            appEmojiFontId = appEmojiFontId
+        )
+        tightInkCache.get(cacheKey)?.let { return it }
+
         val lineCount = layout.lineCount.coerceAtLeast(1)
-        val trailingGap = if (letterSpacing > 0f) letterSpacing * effectiveFontSizePx else 0f
+        val trailingGap = if (layer.letterSpacing > 0f) layer.letterSpacing * effectiveFontSizePx else 0f
         var minLeft = Float.POSITIVE_INFINITY
         var maxRight = Float.NEGATIVE_INFINITY
         var firstNonEmptyLine: Int? = null
         var lastNonEmptyLine: Int? = null
 
+        var approxMinX = Float.POSITIVE_INFINITY
+        var approxMaxX = Float.NEGATIVE_INFINITY
         for (i in 0 until layout.lineCount) {
             val start = layout.getLineStart(i).coerceIn(0, rawText.length)
             val visEnd = layout.getLineVisibleEnd(i).coerceIn(start, rawText.length)
@@ -250,6 +288,8 @@ class FontRenderEngine(private val context: Context) {
                 val lRight = (lLeft + lMax - trailingGap).coerceAtLeast(lLeft + 2f)
                 if (lLeft < minLeft) minLeft = lLeft
                 if (lRight > maxRight) maxRight = lRight
+                if (lLeft < approxMinX) approxMinX = lLeft
+                if (lRight > approxMaxX) approxMaxX = maxOf(lRight, layout.getLineRight(i))
                 if (firstNonEmptyLine == null) firstNonEmptyLine = i
                 lastNonEmptyLine = i
             }
@@ -259,20 +299,98 @@ class FontRenderEngine(private val context: Context) {
             val fallbackW = (0 until layout.lineCount).maxOfOrNull { layout.getLineWidth(it) } ?: 20f
             minLeft = 0f
             maxRight = fallbackW.coerceAtLeast(4f)
+            approxMinX = minLeft
+            approxMaxX = maxRight
         }
 
         val fm = paint.fontMetrics
         val topIdx = (firstNonEmptyLine ?: 0).coerceIn(0, lineCount - 1)
         val botIdx = (lastNonEmptyLine ?: (lineCount - 1)).coerceIn(topIdx, lineCount - 1)
-        val inkTop = layout.getLineBaseline(topIdx) + fm.ascent
-        val inkBottom = (layout.getLineBaseline(botIdx) + fm.descent).coerceAtLeast(inkTop + 4f)
+        val fallbackTop = layout.getLineBaseline(topIdx) + fm.ascent
+        val fallbackBottom = (layout.getLineBaseline(botIdx) + fm.descent).coerceAtLeast(fallbackTop + 4f)
 
-        return TightInkBounds(
+        val measuredInk = if (rawText.isNotBlank()) {
+            runCatching {
+                val probeMargin = (effectiveFontSizePx * 0.55f).coerceIn(16f, 180f)
+                val worldLeft = approxMinX - probeMargin
+                val worldTop = minOf(fallbackTop, 0f) - probeMargin
+                val worldRight = approxMaxX + probeMargin
+                val worldBottom = maxOf(fallbackBottom, layout.height.toFloat()) + probeMargin
+                val worldW = (worldRight - worldLeft).coerceAtLeast(16f)
+                val worldH = (worldBottom - worldTop).coerceAtLeast(16f)
+                val maxProbeDim = 640f
+                val probeScale = minOf(1f, maxProbeDim / maxOf(worldW, worldH)).coerceAtLeast(0.15f)
+                val bmpW = (worldW * probeScale).roundToInt().coerceIn(8, 640)
+                val bmpH = (worldH * probeScale).roundToInt().coerceIn(8, 640)
+
+                val probePaint = TextPaint(paint).apply {
+                    alpha = 255
+                    if (android.graphics.Color.alpha(color) == 0) {
+                        color = android.graphics.Color.WHITE
+                    }
+                    clearShadowLayer()
+                }
+                val probeStyled = buildStyledSpannable(
+                    text = rawText,
+                    layerFontId = layer.fontId,
+                    layerAlpha = 255,
+                    emojiSourceMode = emojiSourceMode,
+                    appEmojiFontId = appEmojiFontId,
+                    forStrokePass = false
+                )
+                val probeLayout = StaticLayout.Builder
+                    .obtain(probeStyled, 0, probeStyled.length, probePaint, layoutWidth)
+                    .setAlignment(alignment)
+                    .setLineSpacing(0f, layer.lineSpacingMultiplier)
+                    .setIncludePad(false)
+                    .build()
+
+                val probeBmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                try {
+                    val pc = Canvas(probeBmp)
+                    pc.scale(probeScale, probeScale)
+                    pc.translate(-worldLeft, -worldTop)
+                    probeLayout.draw(pc)
+
+                    val pixels = IntArray(bmpW * bmpH)
+                    probeBmp.getPixels(pixels, 0, bmpW, 0, 0, bmpW, bmpH)
+                    var minPxX = bmpW
+                    var minPxY = bmpH
+                    var maxPxX = -1
+                    var maxPxY = -1
+                    for (py in 0 until bmpH) {
+                        val rowOffset = py * bmpW
+                        for (px in 0 until bmpW) {
+                            val a = (pixels[rowOffset + px] ushr 24) and 0xFF
+                            if (a > 10) {
+                                if (px < minPxX) minPxX = px
+                                if (px > maxPxX) maxPxX = px
+                                if (py < minPxY) minPxY = py
+                                if (py > maxPxY) maxPxY = py
+                            }
+                        }
+                    }
+                    if (maxPxX >= minPxX && maxPxY >= minPxY) {
+                        val tightL = worldLeft + minPxX / probeScale
+                        val tightT = worldTop + minPxY / probeScale
+                        val tightR = (worldLeft + (maxPxX + 1) / probeScale).coerceAtLeast(tightL + 2f)
+                        val tightB = (worldTop + (maxPxY + 1) / probeScale).coerceAtLeast(tightT + 2f)
+                        TightInkBounds(left = tightL, top = tightT, right = tightR, bottom = tightB)
+                    } else null
+                } finally {
+                    if (!probeBmp.isRecycled) probeBmp.recycle()
+                }
+            }.getOrNull()
+        } else null
+
+        val result = measuredInk ?: TightInkBounds(
             left = minLeft,
-            top = inkTop,
+            top = fallbackTop,
             right = maxRight,
-            bottom = inkBottom
+            bottom = fallbackBottom
         )
+        tightInkCache.put(cacheKey, result)
+        return result
     }
 
     fun measureTextLayerBounds(
@@ -310,11 +428,15 @@ class FontRenderEngine(private val context: Context) {
             .setIncludePad(false)
             .build()
         val ink = computeTightLayoutInkBounds(
+            layer = layer,
             layout = layout,
             paint = paint,
             rawText = rawSample,
-            letterSpacing = layer.letterSpacing,
-            effectiveFontSizePx = effectiveFontSizePx
+            effectiveFontSizePx = effectiveFontSizePx,
+            alignment = alignment,
+            layoutWidth = layoutWidth,
+            emojiSourceMode = emojiSourceMode,
+            appEmojiFontId = appEmojiFontId
         )
         val scaleRatio = (effectiveFontSizePx / 36f).coerceAtLeast(0.25f)
         val strokeAllow = if (layer.strokeWidth > 0f) (layer.strokeWidth * scaleRatio).coerceAtMost(24f) else 0f
@@ -332,13 +454,12 @@ class FontRenderEngine(private val context: Context) {
             LayerAccentMode.NONE -> 0f
         }
         val presetPad = PresetStyleRenderer.measureExtraPadPx(layer.preset, scaleRatio)
-        val italicAllow = if (layer.isItalic) effectiveFontSizePx * 0.12f else 0f
-        val padH = (if (layer.bgPillEnabled) effectiveFontSizePx * 0.44f else effectiveFontSizePx * 0.025f) + italicAllow + strokeAllow + accentH + presetPad
-        val padV = (if (layer.bgPillEnabled) effectiveFontSizePx * 0.26f else effectiveFontSizePx * 0.015f) + strokeAllow + accentV + presetPad
-        val measuredW = (ink.width + padH).coerceIn(24f, maxWidthPx.coerceAtLeast(24f))
+        val padH = (if (layer.bgPillEnabled) effectiveFontSizePx * 0.50f else 0f) + strokeAllow + accentH + presetPad
+        val padV = (if (layer.bgPillEnabled) effectiveFontSizePx * 0.30f else 0f) + strokeAllow + accentV + presetPad
+        val measuredW = (ink.width + padH).coerceIn(4f, maxWidthPx.coerceAtLeast(4f))
         return MeasuredTextBounds(
             widthPx = measuredW,
-            heightPx = (ink.height + padV).coerceAtLeast(24f)
+            heightPx = (ink.height + padV).coerceAtLeast(4f)
         )
     }
 
@@ -382,11 +503,15 @@ class FontRenderEngine(private val context: Context) {
             .build()
 
         val ink = computeTightLayoutInkBounds(
+            layer = layer,
             layout = staticLayout,
             paint = textPaint,
             rawText = layer.text,
-            letterSpacing = layer.letterSpacing,
-            effectiveFontSizePx = effectiveFontSizePx
+            effectiveFontSizePx = effectiveFontSizePx,
+            alignment = alignment,
+            layoutWidth = layoutWidth,
+            emojiSourceMode = emojiSourceMode,
+            appEmojiFontId = appEmojiFontId
         )
 
         canvas.save()
