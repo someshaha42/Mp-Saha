@@ -74,6 +74,7 @@ enum class ToolDrawerTab(val label: String) {
     NONE(""),
     CROP("Crop"),
     COLOR("Color"),
+    FORMAT("Format"),
     OUTLINE("Outline"),
     FONT("Font"),
     PHOTO("Photo"),
@@ -1291,7 +1292,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         if (layer is TextLayer) {
                             layer.copy(
                                 text = transformed,
-                                name = transformed.take(14).ifBlank { "Text" }
+                                name = transformed.take(14).ifBlank { "Text" },
+                                textCaseMode = nextMode
                             )
                         } else layer
                     }
@@ -1301,6 +1303,28 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _draftText.value = TextCaseTransformer.apply(_draftText.value, nextMode)
         }
         return nextMode
+    }
+
+    fun applyTextCaseMode(mode: TextCaseMode) {
+        lastAppliedCaseMode = mode
+        val selId = _document.value.selectedLayerId ?: return
+        val selected = findLayerRecursive(_document.value.layers, selId)
+        if (selected is TextLayer) {
+            val transformed = TextCaseTransformer.apply(selected.text, mode)
+            commitChange { doc ->
+                doc.copy(
+                    layers = mapLayerRecursive(doc.layers, selId) { layer ->
+                        if (layer is TextLayer && !layer.locked) {
+                            layer.copy(
+                                text = transformed,
+                                name = transformed.take(14).ifBlank { "Text" },
+                                textCaseMode = mode
+                            )
+                        } else layer
+                    }
+                )
+            }
+        }
     }
 
     fun ensureImageLayerSelectedForAdjust(): ImageLayer? {
@@ -2219,6 +2243,142 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                                 offsetYNorm = ((-(minRy + maxRy) * 0.5f) / safeH).coerceIn(-0.98f, 0.98f)
                             )
                         }
+                    }
+                }
+            )
+        }
+    }
+
+    fun fitSelectedLayerToCanvas(
+        fill: Boolean,
+        canvasWpx: Float,
+        canvasHpx: Float,
+        density: Float
+    ) {
+        val selId = _document.value.selectedLayerId ?: return
+        val target = findLayerRecursive(_document.value.layers, selId) ?: return
+        if (target.locked) return
+
+        val safeW = canvasWpx.coerceAtLeast(1f)
+        val safeH = canvasHpx.coerceAtLeast(1f)
+        val baseUnitPx = minOf(safeW, safeH)
+        var contentNorm = RectF(0f, 0f, 1f, 1f)
+        val (boxWpx, boxHpx) = when (target) {
+            is ImageLayer -> {
+                val bmp = _imageBitmaps.value[target.uriString]
+                val cropNorm = target.crop.normalized()
+                if (bmp != null) {
+                    contentNorm = LayerEffectsHelper.computeTightOpaqueBoundsNorm(bmp, cropNorm, target.cropShape)
+                }
+                val rawW = bmp?.width ?: target.originalWidth.coerceAtLeast(1)
+                val rawH = bmp?.height ?: target.originalHeight.coerceAtLeast(1)
+                val srcW = ((cropNorm.right - cropNorm.left) * rawW).roundToInt().coerceAtLeast(1)
+                val srcH = ((cropNorm.bottom - cropNorm.top) * rawH).roundToInt().coerceAtLeast(1)
+                val imgRatio = srcW.toFloat() / srcH.toFloat()
+                val bw = if (imgRatio >= 1f) baseUnitPx * 0.85f else baseUnitPx * 0.85f * imgRatio
+                val bh = if (imgRatio >= 1f) baseUnitPx * 0.85f / imgRatio else baseUnitPx * 0.85f
+                bw.coerceAtLeast(24f) to bh.coerceAtLeast(24f)
+            }
+            is TextLayer -> {
+                val doc = _document.value
+                val effPx = target.fontSizeSp * density.coerceAtLeast(1f)
+                val maxBoxW = (safeW * 0.92f).coerceAtLeast(64f)
+                val exactWrapPx = target.wrapWidthNorm?.let { (it * safeW).coerceIn(24f, maxBoxW) }
+                val measured = fontRenderEngine.measureTextLayerBounds(
+                    layer = target,
+                    effectiveFontSizePx = effPx,
+                    maxWidthPx = maxBoxW,
+                    emojiSourceMode = doc.emojiSourceMode,
+                    appEmojiFontId = doc.appEmojiFontId,
+                    exactWrapWidthPx = exactWrapPx
+                )
+                measured.widthPx.coerceAtLeast(4f) to measured.heightPx.coerceAtLeast(4f)
+            }
+            is GroupLayer -> {
+                val bp = (baseUnitPx * 0.64f).coerceAtLeast(24f)
+                bp to bp
+            }
+        }
+
+        val lc = target.liveCrop.normalized()
+        val baseL: Float
+        val baseT: Float
+        val baseR: Float
+        val baseB: Float
+        if (target.liveCrop.isFull()) {
+            baseL = contentNorm.left
+            baseT = contentNorm.top
+            baseR = contentNorm.right
+            baseB = contentNorm.bottom
+        } else {
+            val l = maxOf(contentNorm.left, lc.left)
+            val t = maxOf(contentNorm.top, lc.top)
+            val r = minOf(contentNorm.right, lc.right)
+            val b = minOf(contentNorm.bottom, lc.bottom)
+            if (r > l + 0.02f && b > t + 0.02f) {
+                baseL = l; baseT = t; baseR = r; baseB = b
+            } else {
+                baseL = contentNorm.left; baseT = contentNorm.top; baseR = contentNorm.right; baseB = contentNorm.bottom
+            }
+        }
+        val effNormL = if (target.flipHorizontal) (1f - baseR).coerceIn(0f, 1f) else baseL
+        val effNormR = if (target.flipHorizontal) (1f - baseL).coerceIn(0f, 1f) else baseR
+        val effNormT = if (target.flipVertical) (1f - baseB).coerceIn(0f, 1f) else baseT
+        val effNormB = if (target.flipVertical) (1f - baseT).coerceIn(0f, 1f) else baseB
+        val quadPts = LayerTransformMatrix.mapQuadForRect(
+            left = effNormL * boxWpx,
+            top = effNormT * boxHpx,
+            right = effNormR * boxWpx,
+            bottom = effNormB * boxHpx,
+            boxW = boxWpx,
+            boxH = boxHpx,
+            transform3D = target.transform3D,
+            cornerPin = target.cornerPin
+        )
+
+        val sx1 = target.stretchX.coerceAtLeast(0.05f)
+        val sy1 = target.stretchY.coerceAtLeast(0.05f)
+        val rad = Math.toRadians(target.rotationDeg.toDouble())
+        val cosR = cos(rad).toFloat()
+        val sinR = sin(rad).toFloat()
+
+        var minRx1 = Float.POSITIVE_INFINITY
+        var maxRx1 = Float.NEGATIVE_INFINITY
+        var minRy1 = Float.POSITIVE_INFINITY
+        var maxRy1 = Float.NEGATIVE_INFINITY
+        for (i in 0 until 4) {
+            val lx = (quadPts[i * 2] - boxWpx * 0.5f) * sx1
+            val ly = (quadPts[i * 2 + 1] - boxHpx * 0.5f) * sy1
+            val rx = lx * cosR - ly * sinR
+            val ry = lx * sinR + ly * cosR
+            if (rx < minRx1) minRx1 = rx
+            if (rx > maxRx1) maxRx1 = rx
+            if (ry < minRy1) minRy1 = ry
+            if (ry > maxRy1) maxRy1 = ry
+        }
+
+        val unscaledW = (maxRx1 - minRx1).coerceAtLeast(4f)
+        val unscaledH = (maxRy1 - minRy1).coerceAtLeast(4f)
+        val targetScale = (if (fill) {
+            maxOf(safeW / unscaledW, safeH / unscaledH)
+        } else {
+            minOf(safeW / unscaledW, safeH / unscaledH)
+        }).coerceIn(0.08f, 18f)
+
+        val newOffsetX = (-(minRx1 + maxRx1) * 0.5f * targetScale / safeW).coerceIn(-0.98f, 0.98f)
+        val newOffsetY = (-(minRy1 + maxRy1) * 0.5f * targetScale / safeH).coerceIn(-0.98f, 0.98f)
+
+        commitChange { doc ->
+            doc.copy(
+                layers = mapLayerRecursive(doc.layers, selId) { layer ->
+                    if (layer.locked) {
+                        layer
+                    } else {
+                        layer.withBaseTransform(
+                            scale = targetScale,
+                            offsetXNorm = newOffsetX,
+                            offsetYNorm = newOffsetY
+                        )
                     }
                 }
             )

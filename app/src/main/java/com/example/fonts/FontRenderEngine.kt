@@ -108,6 +108,8 @@ class FontRenderEngine(private val context: Context) {
         val fontSizeQuarterPx: Int,
         val isBold: Boolean,
         val isItalic: Boolean,
+        val isUnderline: Boolean,
+        val isStrikethrough: Boolean,
         val letterSpacing: Float,
         val wordSpacing: Float,
         val lineSpacingMultiplier: Float,
@@ -212,6 +214,8 @@ class FontRenderEngine(private val context: Context) {
             this.typeface = baseTypeface
             this.isFakeBoldText = layer.isBold
             this.textSkewX = if (layer.isItalic) -0.22f else 0f
+            this.isUnderlineText = layer.isUnderline
+            this.isStrikeThruText = layer.isStrikethrough
             this.textSize = effectiveFontSizePx.coerceAtLeast(8f)
             this.letterSpacing = layer.letterSpacing
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
@@ -274,6 +278,8 @@ class FontRenderEngine(private val context: Context) {
             fontSizeQuarterPx = (effectiveFontSizePx * 4f).roundToInt(),
             isBold = layer.isBold,
             isItalic = layer.isItalic,
+            isUnderline = layer.isUnderline,
+            isStrikethrough = layer.isStrikethrough,
             letterSpacing = layer.letterSpacing,
             wordSpacing = layer.wordSpacing,
             lineSpacingMultiplier = layer.lineSpacingMultiplier,

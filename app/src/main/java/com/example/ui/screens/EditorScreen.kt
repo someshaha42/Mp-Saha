@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FontDownload
+import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatLineSpacing
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Layers
@@ -148,6 +149,7 @@ import com.example.ui.components.EmojiSettingsPanel
 import com.example.ui.components.FilterToolPanel
 import com.example.ui.components.FloatingEyedropperOverlay
 import com.example.ui.components.FontBrowserToolPanel
+import com.example.ui.components.FormatToolPanel
 import com.example.ui.components.HorizontalLayerStrip
 import com.example.ui.components.LayersSideDrawer
 import com.example.ui.components.LineSpacingToolPanel
@@ -630,6 +632,7 @@ fun EditorScreen(
             val dockedPanelHeight = when {
                 isClearTypingMode -> 136.dp
                 activeToolDrawer == ToolDrawerTab.POSITION -> (availH * 0.27f).coerceIn(168.dp, 200.dp)
+                activeToolDrawer == ToolDrawerTab.FORMAT -> (availH * 0.34f).coerceIn(210.dp, 250.dp)
                 activeToolDrawer == ToolDrawerTab.OUTLINE -> (availH * 0.34f).coerceIn(196.dp, 260.dp)
                 isSpaciousLandscapeCanvas -> (availH * 0.34f).coerceIn(148.dp, 210.dp)
                 else -> (availH * 0.25f).coerceIn(156.dp, 192.dp)
@@ -859,6 +862,39 @@ fun EditorScreen(
                                                 }
                                             )
                                         }
+                                        ToolDrawerTab.FORMAT -> {
+                                            FormatToolPanel(
+                                                selectedLayer = selectedLayer,
+                                                onUpdateTextLayer = { transform ->
+                                                    viewModel.updateSelectedTextLayer(transform)
+                                                },
+                                                onApplyTextCase = { mode ->
+                                                    viewModel.applyTextCaseMode(mode)
+                                                },
+                                                onFlipHorizontal = { id ->
+                                                    viewModel.flipLayerHorizontal(id)
+                                                },
+                                                onFlipVertical = { id ->
+                                                    viewModel.flipLayerVertical(id)
+                                                },
+                                                onFitToCanvas = {
+                                                    viewModel.fitSelectedLayerToCanvas(
+                                                        fill = false,
+                                                        canvasWpx = canvasViewportSizePx.first,
+                                                        canvasHpx = canvasViewportSizePx.second,
+                                                        density = density.density
+                                                    )
+                                                },
+                                                onFillCanvas = {
+                                                    viewModel.fitSelectedLayerToCanvas(
+                                                        fill = true,
+                                                        canvasWpx = canvasViewportSizePx.first,
+                                                        canvasHpx = canvasViewportSizePx.second,
+                                                        density = density.density
+                                                    )
+                                                }
+                                            )
+                                        }
                                         ToolDrawerTab.OUTLINE -> {
                                             OutlineToolPanel(
                                                 selectedTextLayer = selectedTextLayer,
@@ -1031,6 +1067,14 @@ fun EditorScreen(
                                             selected = activeToolDrawer == ToolDrawerTab.COLOR,
                                             tag = "bottom_tool_color",
                                             onClick = { viewModel.openToolDrawer(ToolDrawerTab.COLOR) }
+                                        ),
+                                        DockToolSpec(
+                                            id = "dock_format",
+                                            icon = Icons.Rounded.FormatBold,
+                                            label = "Format",
+                                            selected = activeToolDrawer == ToolDrawerTab.FORMAT,
+                                            tag = "bottom_tool_format",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.FORMAT) }
                                         ),
                                         DockToolSpec(
                                             id = "dock_outline",
