@@ -14,9 +14,21 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   val sdkRootPath = System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME")
+  val installedNdkDir = sdkRootPath?.let { root ->
+    file("$root/ndk").listFiles()
+      ?.filter {
+        it.isDirectory &&
+          file("${it.absolutePath}/source.properties").exists() &&
+          file("${it.absolutePath}/build/cmake/android.toolchain.cmake").exists()
+      }
+      ?.maxByOrNull { it.name }
+  }
   val hasNativeNdkToolchain = sdkRootPath != null &&
-    file("$sdkRootPath/ndk").let { it.exists() && (it.listFiles()?.isNotEmpty() == true) } &&
+    installedNdkDir != null &&
     file("$sdkRootPath/cmake/3.22.1").exists()
+  if (hasNativeNdkToolchain && installedNdkDir != null) {
+    ndkVersion = installedNdkDir.name
+  }
 
   defaultConfig {
     applicationId = "com.aistudio.pixelforge.mrxkqp"
