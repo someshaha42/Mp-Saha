@@ -669,8 +669,9 @@ class ComposeRegressionTest {
         }
 
         composeRule.waitForIdle()
-        val unwarpedDeleteBounds = composeRule.onNodeWithTag("selection_copy_button").getBoundsInRoot()
-        val unwarpedZoomBounds = composeRule.onNodeWithTag("corner_zoom_icon_handle").getBoundsInRoot()
+        composeRule.onNodeWithTag("selection_bounding_box_$textId").assertIsDisplayed()
+        composeRule.onNodeWithTag("selection_copy_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("corner_zoom_icon_handle").assertDoesNotExist()
 
         composeRule.runOnUiThread {
             vm.updateSelectedLayerCornerPinTransient(textId, cornerIndex = 0, deltaDxRatio = 0.30f, deltaDyRatio = 0.25f)
@@ -678,17 +679,9 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
 
-        val warpedDeleteBounds = composeRule.onNodeWithTag("selection_copy_button").getBoundsInRoot()
-        val warpedZoomBounds = composeRule.onNodeWithTag("corner_zoom_icon_handle").getBoundsInRoot()
-
-        assertTrue(
-            "Delete handle must follow warped TL corner inward/downward",
-            warpedDeleteBounds.left > unwarpedDeleteBounds.left && warpedDeleteBounds.top > unwarpedDeleteBounds.top
-        )
-        assertTrue(
-            "Zoom handle must follow warped BR corner inward/upward",
-            warpedZoomBounds.left < unwarpedZoomBounds.left && warpedZoomBounds.top < unwarpedZoomBounds.top
-        )
+        composeRule.onNodeWithTag("selection_bounding_box_$textId").assertIsDisplayed()
+        composeRule.onNodeWithTag("selection_copy_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("corner_zoom_icon_handle").assertDoesNotExist()
     }
 
     @Test
@@ -1209,6 +1202,93 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performTouchInput { swipeDown() }
         composeRule.waitForIdle()
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun selectionBoxShowsOutlineOnlyAndGesturesSupportSteppedAxisLockedMoveAndPinchZoom() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        val textId = vm.addTextLayer("STEP MOVE")!!
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Clean selection box ONLY: no rotate, stretch, align/spacing, delete, copy, flip, or corner resize buttons
+        composeRule.onNodeWithTag("selection_bounding_box_$textId").assertIsDisplayed()
+        composeRule.onNodeWithTag("selection_copy_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("selection_flip_horizontal_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("text_selection_delete_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("text_selection_rotate_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("corner_zoom_icon_handle").assertDoesNotExist()
+        composeRule.onNodeWithTag("text_letter_spacing_handle").assertDoesNotExist()
+        composeRule.onNodeWithTag("horizontal_stretch_handle_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("vertical_stretch_handle_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("corner_zoom_dot_0").assertDoesNotExist()
+
+        // 2. Single-finger horizontal drag with slight vertical wobble stays strictly locked to X axis
+        composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).performTouchInput {
+            down(center)
+            moveBy(Offset(14f, 4f))
+            moveBy(Offset(14f, 4f))
+            moveBy(Offset(14f, 3f))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        val afterHoriz = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertTrue("Horizontal drag must step positively on X (was ${afterHoriz.offsetXNorm})", afterHoriz.offsetXNorm > 0f)
+        assertEquals("Horizontal drag must keep Y strictly unchanged", 0f, afterHoriz.offsetYNorm, 0.0001f)
+        assertEquals("Single-finger drag must not rotate", 0f, afterHoriz.rotationDeg, 0.0001f)
+
+        // 3. Single-finger vertical drag with slight horizontal wobble stays strictly locked to Y axis
+        val xBeforeVert = afterHoriz.offsetXNorm
+        composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).performTouchInput {
+            down(center)
+            moveBy(Offset(4f, 14f))
+            moveBy(Offset(4f, 14f))
+            moveBy(Offset(3f, 14f))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        val afterVert = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertTrue("Vertical drag must step positively on Y (was ${afterVert.offsetYNorm})", afterVert.offsetYNorm > 0f)
+        assertEquals("Vertical drag must keep X strictly unchanged", xBeforeVert, afterVert.offsetXNorm, 0.0001f)
+
+        // 4. Two-finger pinch + twist scales/zooms ONLY without rotating or moving the layer
+        val xBeforePinch = afterVert.offsetXNorm
+        val yBeforePinch = afterVert.offsetYNorm
+        val scaleBeforePinch = afterVert.scale
+        composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
+            val c = center
+            down(0, c + Offset(-30f, 0f))
+            down(1, c + Offset(30f, 0f))
+            moveTo(0, c + Offset(-70f, -15f))
+            moveTo(1, c + Offset(70f, 15f))
+            move()
+            moveTo(0, c + Offset(-110f, -30f))
+            moveTo(1, c + Offset(110f, 30f))
+            move()
+            up(0)
+            up(1)
+        }
+        composeRule.waitForIdle()
+
+        val afterPinch = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertTrue("Two-finger pinch must zoom scale up ($scaleBeforePinch -> ${afterPinch.scale})", afterPinch.scale > scaleBeforePinch)
+        assertEquals("Two-finger pinch must NOT rotate layer", 0f, afterPinch.rotationDeg, 0.0001f)
+        assertEquals("Two-finger pinch must NOT pan X", xBeforePinch, afterPinch.offsetXNorm, 0.0001f)
+        assertEquals("Two-finger pinch must NOT pan Y", yBeforePinch, afterPinch.offsetYNorm, 0.0001f)
     }
 }
 
