@@ -73,7 +73,9 @@ import kotlin.math.roundToInt
 private val OUTLINE_TAB_MODES = listOf(
     LayerAccentMode.NONE,
     LayerAccentMode.OUTLINE,
+    LayerAccentMode.REVERSE_OUTLINE,
     LayerAccentMode.BACKGROUND,
+    LayerAccentMode.REVERSE_BACKGROUND,
     LayerAccentMode.SHADOW
 )
 
@@ -101,11 +103,7 @@ fun OutlineToolPanel(
     }
 
     val currentAccent = selectedTextLayer.accent
-    val activeUiMode = when (currentAccent.mode) {
-        LayerAccentMode.REVERSE_OUTLINE -> LayerAccentMode.OUTLINE
-        LayerAccentMode.REVERSE_BACKGROUND -> LayerAccentMode.BACKGROUND
-        else -> currentAccent.mode
-    }
+    val activeUiMode = currentAccent.mode
     var isEditingDetail by remember(selectedTextLayer.id) { mutableStateOf(false) }
     var showColorPalette by remember(selectedTextLayer.id) { mutableStateOf(false) }
 
@@ -158,7 +156,9 @@ fun OutlineToolPanel(
         } else {
             val modeTitle = when (activeUiMode) {
                 LayerAccentMode.OUTLINE -> "Outline"
+                LayerAccentMode.REVERSE_OUTLINE -> "Reverse Outline"
                 LayerAccentMode.BACKGROUND -> "Background"
+                LayerAccentMode.REVERSE_BACKGROUND -> "Reverse Background"
                 LayerAccentMode.SHADOW -> "Shadow"
                 else -> "Outline"
             }
@@ -207,7 +207,7 @@ fun OutlineToolPanel(
                 }
 
                 when (activeUiMode) {
-                    LayerAccentMode.OUTLINE -> {
+                    LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> {
                         UnboundedValueSliderRow(
                             label = "Thickness",
                             value = currentAccent.outlineWidth.coerceAtLeast(0f),
@@ -219,7 +219,6 @@ fun OutlineToolPanel(
                                 onUpdateEffectStyleTransient { prev ->
                                     prev.copy(
                                         accent = prev.accent.copy(
-                                            mode = LayerAccentMode.OUTLINE,
                                             outlineWidth = w.coerceAtLeast(0.5f)
                                         )
                                     )
@@ -240,7 +239,7 @@ fun OutlineToolPanel(
                         )
                     }
 
-                    LayerAccentMode.BACKGROUND -> {
+                    LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> {
                         UnboundedValueSliderRow(
                             label = "Radius",
                             value = currentAccent.bgCornerRadius.coerceAtLeast(0f),
@@ -252,7 +251,6 @@ fun OutlineToolPanel(
                                 onUpdateEffectStyleTransient { prev ->
                                     prev.copy(
                                         accent = prev.accent.copy(
-                                            mode = LayerAccentMode.BACKGROUND,
                                             bgCornerRadius = r.coerceAtLeast(0f)
                                         )
                                     )
@@ -490,9 +488,26 @@ private fun defaultOutlineTabAccent(mode: LayerAccentMode): LayerAccentStyle {
             accentColorArgb = 0xFF000000L,
             accentOpacity = 1f
         )
+        LayerAccentMode.REVERSE_OUTLINE -> LayerAccentStyle(
+            mode = LayerAccentMode.REVERSE_OUTLINE,
+            outlineWidth = 4f,
+            accentColorArgb = 0xFFFFFFFFL,
+            accentOpacity = 1f
+        )
         LayerAccentMode.BACKGROUND -> LayerAccentStyle(
             mode = LayerAccentMode.BACKGROUND,
             accentColorArgb = 0xFF000000L,
+            accentOpacity = 1f,
+            bgCornerRadius = 0f,
+            bgPadding = 0f,
+            bgPaddingLeft = 0f,
+            bgPaddingRight = 0f,
+            bgPaddingTop = 0f,
+            bgPaddingBottom = 0f
+        )
+        LayerAccentMode.REVERSE_BACKGROUND -> LayerAccentStyle(
+            mode = LayerAccentMode.REVERSE_BACKGROUND,
+            accentColorArgb = 0xFFFFFFFFL,
             accentOpacity = 1f,
             bgCornerRadius = 0f,
             bgPadding = 0f,
@@ -766,67 +781,82 @@ private fun OutlineModeCard(
                     )
                 }
             }
-            LayerAccentMode.BACKGROUND -> {
-                val textMeasurer = rememberTextMeasurer()
-                val labelStyle = TextStyle(
-                    fontSize = 12.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF14161A),
-                    textAlign = TextAlign.Center
-                )
-                val topMeasured = remember(textMeasurer) {
-                    textMeasurer.measure("Text", style = labelStyle)
-                }
-                val botMeasured = remember(textMeasurer) {
-                    textMeasurer.measure("Background", style = labelStyle)
-                }
-                Box(contentAlignment = Alignment.Center) {
-                    Canvas(modifier = Modifier.matchParentSize()) {
-                        val cx = size.width * 0.5f
-                        val cy = size.height * 0.5f
-                        val padX = 9.dp.toPx()
-                        val padY = 4.dp.toPx()
-                        val topW = topMeasured.size.width.toFloat()
-                        val topH = topMeasured.size.height.toFloat()
-                        val botW = botMeasured.size.width.toFloat()
-                        val botH = botMeasured.size.height.toFloat()
-                        val totalH = topH + botH
-                        val topY = cy - totalH * 0.5f
-                        val botY = topY + topH
-                        val r1 = android.graphics.RectF(
-                            cx - topW * 0.5f - padX,
-                            topY - padY,
-                            cx + topW * 0.5f + padX,
-                            botY + 2f
+            LayerAccentMode.REVERSE_OUTLINE -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "Reverse",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            drawStyle = Stroke(width = 2.4f, join = StrokeJoin.Round)
                         )
-                        val r2 = android.graphics.RectF(
-                            cx - botW * 0.5f - padX,
-                            botY - 2f,
-                            cx + botW * 0.5f + padX,
-                            botY + botH + padY
+                    )
+                    Canvas(modifier = Modifier.size(width = 24.dp, height = 7.dp)) {
+                        val strokeW = 1.6.dp.toPx()
+                        val r = 2.8.dp.toPx()
+                        drawLine(
+                            color = Color(0xFFD0D7E2),
+                            start = Offset(0f, size.height / 2),
+                            end = Offset(size.width, size.height / 2),
+                            strokeWidth = strokeW
                         )
-                        val unionPath = android.graphics.Path().apply {
-                            addRect(r1, android.graphics.Path.Direction.CW)
-                            op(
-                                android.graphics.Path().apply {
-                                    addRect(r2, android.graphics.Path.Direction.CW)
-                                },
-                                android.graphics.Path.Op.UNION
-                            )
-                        }
-                        val pillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = android.graphics.Color.WHITE
-                            pathEffect = android.graphics.CornerPathEffect(6.dp.toPx())
-                        }
-                        drawIntoCanvas { canvas ->
-                            canvas.nativeCanvas.drawPath(unionPath, pillPaint)
-                        }
+                        drawCircle(
+                            color = Color.White,
+                            radius = r,
+                            center = Offset(size.width * 0.35f, size.height / 2)
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = r,
+                            center = Offset(size.width * 0.65f, size.height / 2)
+                        )
                     }
                     Text(
-                        text = "Text\nBackground",
-                        style = labelStyle,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        text = "Outline",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            drawStyle = Stroke(width = 2.4f, join = StrokeJoin.Round)
+                        )
+                    )
+                }
+            }
+            LayerAccentMode.BACKGROUND -> {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Background",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
+            LayerAccentMode.REVERSE_BACKGROUND -> {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Reverse\nBackground",
+                        fontSize = 12.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.Black,
+                        textAlign = TextAlign.Center
                     )
                 }
             }

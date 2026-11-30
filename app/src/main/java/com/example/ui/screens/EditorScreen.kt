@@ -131,6 +131,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.compat.rememberDeviceEnvironment
 import com.example.model.GroupLayer
 import com.example.model.ImageLayer
+import com.example.model.TextAlignOption
 import com.example.model.TextLayer
 import com.example.ui.ExportFeedbackState
 import com.example.ui.EyedropperTarget
@@ -161,6 +162,7 @@ import com.example.ui.components.RotateTransformPanel
 import com.example.ui.components.SaveExportDialog
 import com.example.ui.components.SpacingToolPanel
 import com.example.ui.components.TextToolPanel
+import com.example.ui.components.TextTypingOverlay
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioCoral
@@ -222,6 +224,7 @@ fun EditorScreen(
     val isCornerPinAddPointMode by viewModel.isCornerPinAddPointMode.collectAsStateWithLifecycle()
     val isEditingFillMedia by viewModel.isEditingFillMedia.collectAsStateWithLifecycle()
     val isCreatorViewActive by viewModel.isCreatorViewActive.collectAsStateWithLifecycle()
+    val isTextTypingMode by viewModel.isTextTypingMode.collectAsStateWithLifecycle()
 
     var showAddMenu by remember { mutableStateOf(false) }
     var showThreeDotMenu by remember { mutableStateOf(false) }
@@ -236,6 +239,9 @@ fun EditorScreen(
     // Multi-stage Android Back behavior: never quit app directly when panels/options are open
     BackHandler {
         when {
+            isTextTypingMode -> {
+                viewModel.cancelTextTyping()
+            }
             showCreatorColorPalette -> {
                 showCreatorColorPalette = false
             }
@@ -684,6 +690,7 @@ fun EditorScreen(
                         },
                         onSelectLayer = { viewModel.selectLayer(it) },
                         onLayerTapped = { viewModel.onCanvasLayerTapped(it) },
+                        onLayerDoubleTapped = { viewModel.startTextTypingForLayer(it) },
                         onEmptyCanvasTap = { viewModel.onEmptyCanvasAreaTapped() },
                         onDeleteLayer = { viewModel.deleteLayer(it) },
                         onDuplicateLayer = { viewModel.duplicateLayer(it) },
@@ -1053,12 +1060,12 @@ fun EditorScreen(
                                 val dockTools = when {
                                     isInTextMode -> listOf(
                                         DockToolSpec(
-                                            id = "dock_edit_text",
-                                            icon = Icons.Rounded.Edit,
-                                            label = "Edit",
-                                            selected = activeToolDrawer == ToolDrawerTab.TEXT,
-                                            tag = "bottom_tool_edit_text",
-                                            onClick = { viewModel.openTextToolDrawer() }
+                                            id = "dock_font",
+                                            icon = Icons.Rounded.FontDownload,
+                                            label = activeFont?.displayName?.take(8) ?: "Font",
+                                            selected = activeToolDrawer == ToolDrawerTab.FONT,
+                                            tag = "bottom_tool_font",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.FONT) }
                                         ),
                                         DockToolSpec(
                                             id = "dock_color",
@@ -1584,6 +1591,38 @@ fun EditorScreen(
                 pendingPhoto = pendingPhoto,
                 onDelete = { viewModel.discardCurrentPendingCrop() },
                 onDone = { crop, shape -> viewModel.commitCurrentPendingCrop(crop, shape) }
+            )
+        }
+
+        if (isTextTypingMode) {
+            TextTypingOverlay(
+                text = draftText,
+                onTextChange = { viewModel.updateDraftText(it) },
+                activeStyle = selectedTextLayer ?: draftTextStyle,
+                activeFont = activeFont,
+                fontRenderEngine = viewModel.fontRenderEngine,
+                onCycleAlign = {
+                    val curAlign = (selectedTextLayer ?: draftTextStyle).align
+                    val nextAlign = when (curAlign) {
+                        TextAlignOption.LEFT -> TextAlignOption.CENTER
+                        TextAlignOption.CENTER -> TextAlignOption.RIGHT
+                        TextAlignOption.RIGHT -> TextAlignOption.LEFT
+                    }
+                    if (selectedTextLayer != null) {
+                        viewModel.updateSelectedTextLayer { it.copy(align = nextAlign) }
+                    } else {
+                        viewModel.updateDraftStyle { it.copy(align = nextAlign) }
+                    }
+                },
+                onSelectColor = { argb ->
+                    if (selectedTextLayer != null) {
+                        viewModel.applyColorToSelectedLayer(argb)
+                    } else {
+                        viewModel.updateDraftStyle { it.copy(colorArgb = argb) }
+                    }
+                },
+                onConfirm = { viewModel.confirmTextBox() },
+                onDismiss = { viewModel.cancelTextTyping() }
             )
         }
     }

@@ -231,6 +231,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _draftTextStyle = MutableStateFlow(TextLayer(text = ""))
     val draftTextStyle: StateFlow<TextLayer> = _draftTextStyle.asStateFlow()
 
+    private val _isTextTypingMode = MutableStateFlow(false)
+    val isTextTypingMode: StateFlow<Boolean> = _isTextTypingMode.asStateFlow()
+
     private var lastAppliedCaseMode: TextCaseMode? = null
 
     private val _isZoomMode = MutableStateFlow(false)
@@ -362,6 +365,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         endTransformTransaction()
         _isCornerPinAddPointMode.value = false
         _isEditingFillMedia.value = false
+        _isTextTypingMode.value = false
         if (_activeToolDrawer.value == ToolDrawerTab.CORNER_PIN) {
             restoreLocksAfterCornerPin()
         }
@@ -928,7 +932,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val targetLayer = findLayerRecursive(_document.value.layers, layerId)
         if (!_isMultiSelectMode.value) {
             val incompatibleWithOpenTab = when (currentTab) {
-                ToolDrawerTab.TEXT, ToolDrawerTab.FONT -> targetLayer !is TextLayer
+                ToolDrawerTab.FONT -> targetLayer !is TextLayer
                 ToolDrawerTab.ADJUST -> targetLayer !is ImageLayer
                 else -> false
             }
@@ -937,10 +941,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         selectLayer(layerId)
-        if (_isMultiSelectMode.value) return
-        if (targetLayer is TextLayer && currentTab == ToolDrawerTab.NONE) {
-            _activeToolDrawer.value = ToolDrawerTab.TEXT
+    }
+
+    fun startTextTypingForLayer(layerId: String) {
+        val target = findLayerRecursive(_document.value.layers, layerId) as? TextLayer ?: return
+        selectLayer(layerId)
+        _draftText.value = target.text
+        _draftTextStyle.value = target
+        fontRepository.selectFont(target.fontId)
+        _activeToolDrawer.value = ToolDrawerTab.NONE
+        _isTextTypingMode.value = true
+    }
+
+    fun cancelTextTyping() {
+        val selId = _document.value.selectedLayerId
+        val selected = findLayerRecursive(_document.value.layers, selId)
+        if (selected is TextLayer && activeTransactionBaseline != null) {
+            _document.value = activeTransactionBaseline ?: _document.value
+            endTransformTransaction()
         }
+        _isTextTypingMode.value = false
+        _draftText.value = ""
     }
 
     fun enterMultiSelectWithLayer(layerId: String) {
@@ -1124,10 +1145,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun startNewTextDraft() {
-        if (_activeToolDrawer.value == ToolDrawerTab.TEXT && _document.value.selectedLayerId == null) {
-            closeToolDrawer()
-            return
-        }
         lastAppliedCaseMode = null
         _draftText.value = ""
         _draftTextStyle.value = TextLayer(
@@ -1138,7 +1155,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             selectedLayerId = null,
             selectionOrder = emptyList()
         )
-        _activeToolDrawer.value = ToolDrawerTab.TEXT
+        _activeToolDrawer.value = ToolDrawerTab.NONE
+        _isTextTypingMode.value = true
     }
 
     fun updateDraftText(text: String) {
@@ -1154,26 +1172,39 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val current = _document.value
         val selected = findLayerRecursive(current.layers, current.selectedLayerId)
         if (selected is TextLayer) {
+            val textToSave = _draftText.value.ifBlank { selected.text }
             saveProjectToHistory(silent = true)
-            _activeToolDrawer.value = ToolDrawerTab.NONE
-            _isMultiSelectMode.value = false
-            _document.value = _document.value.copy(
-                selectedLayerId = null,
-                selectionOrder = emptyList()
-            )
+            commitChange { doc ->
+                doc.copy(
+                    layers = mapLayerRecursive(doc.layers, selected.id) { layer ->
+                        if (layer is TextLayer) {
+                            layer.copy(
+                                text = textToSave,
+                                name = textToSave.take(14).ifBlank { "Text" }
+                            )
+                        } else layer
+                    },
+                    selectedLayerId = selected.id,
+                    selectionOrder = listOf(selected.id)
+                )
+            }
+            _isTextTypingMode.value = false
+            _draftText.value = ""
             return
         }
 
         val raw = _draftText.value
         if (raw.isBlank()) {
-            // Do not add empty unconfirmed draft text
             _draftText.value = ""
             lastAppliedCaseMode = null
-            _activeToolDrawer.value = ToolDrawerTab.NONE
+            _isTextTypingMode.value = false
             return
         }
 
-        if (!canAddLayer()) return
+        if (!canAddLayer()) {
+            _isTextTypingMode.value = false
+            return
+        }
         val style = _draftTextStyle.value
         val fontId = fontRepository.selectedFontId.value
         val isEmojiFont = fontRenderEngine.getMetadata(fontId)?.classification?.name?.contains("EMOJI") == true
@@ -1194,7 +1225,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         _draftText.value = ""
         lastAppliedCaseMode = null
-        _activeToolDrawer.value = ToolDrawerTab.NONE
+        _isTextTypingMode.value = false
     }
 
     fun addTextLayer(initialText: String = "New Text"): String? {

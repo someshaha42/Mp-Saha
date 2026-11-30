@@ -144,6 +144,7 @@ fun EditorCanvasViewport(
     onCanvasViewportTransform: (zoomDelta: Float, panDx: Float, panDy: Float) -> Unit,
     onSelectLayer: (String?) -> Unit,
     onLayerTapped: (String) -> Unit = onSelectLayer,
+    onLayerDoubleTapped: (String) -> Unit = {},
     onEmptyCanvasTap: () -> Unit = { onSelectLayer(null) },
     onDeleteLayer: (String) -> Unit = {},
     onDuplicateLayer: (String) -> Unit = {},
@@ -571,6 +572,7 @@ fun EditorCanvasViewport(
                             isEyedropperActive = isEyedropperActive,
                             onSelectLayer = onSelectLayer,
                             onLayerTapped = onLayerTapped,
+                            onLayerDoubleTapped = onLayerDoubleTapped,
                             onDeleteLayer = onDeleteLayer,
                             onDuplicateLayer = onDuplicateLayer,
                             onFlipHorizontalLayer = onFlipHorizontalLayer,
@@ -834,6 +836,7 @@ private fun RenderCanvasLayerNode(
     isEyedropperActive: Boolean,
     onSelectLayer: (String?) -> Unit,
     onLayerTapped: (String) -> Unit,
+    onLayerDoubleTapped: (String) -> Unit = {},
     onDeleteLayer: (String) -> Unit,
     onDuplicateLayer: (String) -> Unit,
     onFlipHorizontalLayer: (String) -> Unit,
@@ -926,7 +929,10 @@ private fun RenderCanvasLayerNode(
         } else {
             Modifier
                 .pointerInput(interactiveTargetId, isEyedropperActive) {
-                    detectTapGestures(onTap = { onLayerTapped(interactiveTargetId) })
+                    detectTapGestures(
+                        onTap = { onLayerTapped(interactiveTargetId) },
+                        onDoubleTap = { onLayerDoubleTapped(interactiveTargetId) }
+                    )
                 }
                 .pointerInput(interactiveTargetId, effectiveLocked, canvasWpx, canvasHpx) {
                     if (effectiveLocked) return@pointerInput
@@ -1305,6 +1311,7 @@ private fun RenderCanvasLayerNode(
                                         isEyedropperActive = isEyedropperActive,
                                         onSelectLayer = onSelectLayer,
                                         onLayerTapped = onLayerTapped,
+                                        onLayerDoubleTapped = onLayerDoubleTapped,
                                         onDeleteLayer = onDeleteLayer,
                                         onDuplicateLayer = onDuplicateLayer,
                                         onFlipHorizontalLayer = onFlipHorizontalLayer,
