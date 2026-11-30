@@ -231,7 +231,7 @@ class MediaStorageManager(private val context: Context) {
         canvas.rotate(layer.rotationDeg)
         canvas.scale(
             layer.scale * layer.stretchX * if (layer.flipHorizontal) -1f else 1f,
-            layer.scale * layer.stretchY * if (layer.flipVertical) -1f else 1f
+            layer.scale * layer.stretchY
         )
 
         when (layer) {
@@ -475,7 +475,7 @@ class MediaStorageManager(private val context: Context) {
                 val resolutionFactor = targetWidth / 360f
                 val effPx = layer.fontSizeSp * resolutionFactor
                 val maxBoxW = targetWidth * 0.9f
-                val exactWrapWpx = layer.wrapWidthNorm?.let { (it * targetWidth).coerceIn(24f, maxBoxW) }
+                val exactWrapWpx = layer.wrapWidthNorm?.let { (it * targetWidth).coerceIn(28f, maxBoxW) }
                 val measured = fontRenderEngine.measureTextLayerBounds(
                     layer = layer.copy(opacity = effectiveOpacity),
                     effectiveFontSizePx = effPx,

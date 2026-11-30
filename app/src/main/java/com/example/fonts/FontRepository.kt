@@ -260,6 +260,148 @@ class FontRepository(
         finalizeImportBatch("Archive: $archiveName", results)
     }
 
+    suspend fun importAnyFontOrArchiveUris(uris: List<Uri>) = withContext(Dispatchers.IO) {
+        if (uris.isEmpty()) return@withContext
+        _importProgress.value = FontImportProgress(
+            isImporting = true,
+            currentFile = "Inspecting ${uris.size} selected item(s)...",
+            processed = 0,
+            total = uris.size
+        )
+
+        val results = mutableListOf<FontImportItemResult>()
+        val existingHashes = _fonts.value.map { it.sha256Hash }.toMutableSet()
+
+        uris.forEachIndexed { idx, uri ->
+            val rawName = queryDisplayName(uri) ?: "font_${idx + 1}"
+            _importProgress.value = _importProgress.value.copy(
+                currentFile = rawName,
+                processed = idx,
+                total = uris.size.coerceAtLeast(1)
+            )
+
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()
+
+            if (bytes == null || bytes.isEmpty()) {
+                results.add(FontImportItemResult(rawName, FontImportStatus.INVALID, "Could not read selected file."))
+                return@forEachIndexed
+            }
+
+            val detectedArchiveExt = detectArchiveExtension(rawName, bytes)
+            if (detectedArchiveExt != null) {
+                val effectiveArchiveName = if (rawName.lowercase().endsWith(detectedArchiveExt)) {
+                    rawName
+                } else {
+                    "$rawName$detectedArchiveExt"
+                }
+                val tempArchive = File(context.cacheDir, "import_any_${UUID.randomUUID()}_$effectiveArchiveName")
+                try {
+                    tempArchive.writeBytes(bytes)
+                    archiveExtractor.extractAndProcess(tempArchive, effectiveArchiveName) { outcome ->
+                        if (outcome.errorMessage != null && outcome.candidates.isEmpty()) {
+                            results.add(
+                                FontImportItemResult(
+                                    rawName,
+                                    FontImportStatus.INVALID,
+                                    outcome.errorMessage
+                                )
+                            )
+                        } else {
+                            outcome.candidates.forEach { candidate ->
+                                val fontBytes = runCatching { candidate.file.readBytes() }.getOrNull()
+                                if (fontBytes == null) {
+                                    results.add(
+                                        FontImportItemResult(
+                                            candidate.relativePath,
+                                            FontImportStatus.INVALID,
+                                            "Unreadable extracted file."
+                                        )
+                                    )
+                                } else {
+                                    val res = validateAndStoreFont(fontBytes, candidate.file.name, existingHashes)
+                                    if (res.fontMetadata != null) existingHashes.add(res.fontMetadata.sha256Hash)
+                                    results.add(res)
+                                }
+                            }
+                            if (outcome.skippedNonFonts > 0) {
+                                results.add(
+                                    FontImportItemResult(
+                                        "${outcome.skippedNonFonts} unrelated file(s)",
+                                        FontImportStatus.UNSUPPORTED,
+                                        "Ignored non-font files inside archive."
+                                    )
+                                )
+                            }
+                        }
+                    }
+                } finally {
+                    runCatching { tempArchive.delete() }
+                }
+            } else {
+                val res = validateAndStoreFont(bytes, rawName, existingHashes)
+                if (res.fontMetadata != null) existingHashes.add(res.fontMetadata.sha256Hash)
+                results.add(res)
+            }
+        }
+
+        finalizeImportBatch("Unified Import (${uris.size} selected)", results)
+    }
+
+    private fun detectArchiveExtension(fileName: String, bytes: ByteArray): String? {
+        val lower = fileName.lowercase()
+        val knownArchiveExts = listOf(
+            ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz",
+            ".zip", ".rar", ".7z", ".tar", ".gz", ".gzip", ".bz2", ".bzip2", ".xz"
+        )
+        knownArchiveExts.firstOrNull { lower.endsWith(it) }?.let { return it }
+
+        if (bytes.size >= 4 &&
+            bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte() &&
+            ((bytes[2] == 0x03.toByte() && bytes[3] == 0x04.toByte()) ||
+                (bytes[2] == 0x05.toByte() && bytes[3] == 0x06.toByte()))
+        ) {
+            return ".zip"
+        }
+        if (bytes.size >= 4 &&
+            bytes[0] == 0x52.toByte() && bytes[1] == 0x61.toByte() &&
+            bytes[2] == 0x72.toByte() && bytes[3] == 0x21.toByte()
+        ) {
+            return ".rar"
+        }
+        if (bytes.size >= 6 &&
+            bytes[0] == 0x37.toByte() && bytes[1] == 0x7A.toByte() &&
+            bytes[2] == 0xBC.toByte() && bytes[3] == 0xAF.toByte() &&
+            bytes[4] == 0x27.toByte() && bytes[5] == 0x1C.toByte()
+        ) {
+            return ".7z"
+        }
+        if (bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()) {
+            return ".gz"
+        }
+        if (bytes.size >= 3 &&
+            bytes[0] == 0x42.toByte() && bytes[1] == 0x5A.toByte() && bytes[2] == 0x68.toByte()
+        ) {
+            return ".bz2"
+        }
+        if (bytes.size >= 6 &&
+            bytes[0] == 0xFD.toByte() && bytes[1] == 0x37.toByte() &&
+            bytes[2] == 0x7A.toByte() && bytes[3] == 0x58.toByte() &&
+            bytes[4] == 0x5A.toByte() && bytes[5] == 0x00.toByte()
+        ) {
+            return ".xz"
+        }
+        if (bytes.size >= 262 &&
+            bytes[257] == 'u'.code.toByte() && bytes[258] == 's'.code.toByte() &&
+            bytes[259] == 't'.code.toByte() && bytes[260] == 'a'.code.toByte() &&
+            bytes[261] == 'r'.code.toByte()
+        ) {
+            return ".tar"
+        }
+        return null
+    }
+
     private fun validateAndStoreFont(
         bytes: ByteArray,
         originalName: String,

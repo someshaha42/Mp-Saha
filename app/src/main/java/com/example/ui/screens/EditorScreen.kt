@@ -131,7 +131,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.compat.rememberDeviceEnvironment
 import com.example.model.GroupLayer
 import com.example.model.ImageLayer
-import com.example.model.TextAlignOption
 import com.example.model.TextLayer
 import com.example.ui.ExportFeedbackState
 import com.example.ui.EyedropperTarget
@@ -162,7 +161,6 @@ import com.example.ui.components.RotateTransformPanel
 import com.example.ui.components.SaveExportDialog
 import com.example.ui.components.SpacingToolPanel
 import com.example.ui.components.TextToolPanel
-import com.example.ui.components.TextTypingOverlay
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioCoral
@@ -224,9 +222,7 @@ fun EditorScreen(
     val isCornerPinAddPointMode by viewModel.isCornerPinAddPointMode.collectAsStateWithLifecycle()
     val isEditingFillMedia by viewModel.isEditingFillMedia.collectAsStateWithLifecycle()
     val isCreatorViewActive by viewModel.isCreatorViewActive.collectAsStateWithLifecycle()
-    val isTextTypingMode by viewModel.isTextTypingMode.collectAsStateWithLifecycle()
 
-    var showAddMenu by remember { mutableStateOf(false) }
     var showThreeDotMenu by remember { mutableStateOf(false) }
     var activeThreeDotSection by remember { mutableStateOf(ThreeDotSheetSection.NONE) }
     var showExportDialog by remember { mutableStateOf(false) }
@@ -239,9 +235,6 @@ fun EditorScreen(
     // Multi-stage Android Back behavior: never quit app directly when panels/options are open
     BackHandler {
         when {
-            isTextTypingMode -> {
-                viewModel.cancelTextTyping()
-            }
             showCreatorColorPalette -> {
                 showCreatorColorPalette = false
             }
@@ -262,7 +255,6 @@ fun EditorScreen(
                 activeThreeDotSection = ThreeDotSheetSection.NONE
             }
             showThreeDotMenu -> showThreeDotMenu = false
-            showAddMenu -> showAddMenu = false
             showProjectsDrawer -> {
                 viewModel.setShowProjectsDrawer(false)
             }
@@ -340,11 +332,11 @@ fun EditorScreen(
                         .fillMaxWidth()
                         .statusBarsPadding()
                 ) {
-                    // Row 1: (Optional In-App Back for Auto/TV/XR) | Add | Undo | Redo | Save | Share | 3-Dot Menu (⋮)
+                    // Row 1: (Optional In-App Back for Auto/TV/XR) | Undo | Redo | Save | 3-Dot Menu (⋮)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = if (deviceEnv.compactChrome) 2.dp else 4.dp, vertical = 2.dp),
+                            .padding(horizontal = if (deviceEnv.compactChrome) 4.dp else 8.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
@@ -358,35 +350,6 @@ fun EditorScreen(
                                     onNavigateBack()
                                 }
                             )
-                        }
-                        Box {
-                            TopActionItem(
-                                icon = Icons.Rounded.Add,
-                                label = "Add",
-                                tag = "top_add_button",
-                                onClick = { showAddMenu = true }
-                            )
-                            DropdownMenu(
-                                expanded = showAddMenu,
-                                onDismissRequest = { showAddMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Photo") },
-                                    leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null) },
-                                    onClick = {
-                                        showAddMenu = false
-                                        onPickPhotosDirect()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Text") },
-                                    leadingIcon = { Icon(Icons.Rounded.TextFields, contentDescription = null) },
-                                    onClick = {
-                                        showAddMenu = false
-                                        viewModel.startNewTextDraft()
-                                    }
-                                )
-                            }
                         }
 
                         TopActionItem(
@@ -410,14 +373,6 @@ fun EditorScreen(
                             onClick = {
                                 viewModel.clearExportFeedback()
                                 showExportDialog = true
-                            }
-                        )
-                        TopActionItem(
-                            icon = Icons.Rounded.Share,
-                            label = "Share",
-                            tag = "share_project_button",
-                            onClick = {
-                                viewModel.exportProjectPng(shareImmediately = true)
                             }
                         )
 
@@ -472,18 +427,9 @@ fun EditorScreen(
 
                     HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
 
-                    // Row 2: Original-Size Top Action Bar:
-                    // Delete | Corner Pin | 3D | Crop | Stretch Lock
+                    // Row 2: Corner Pin | 3D | Crop
                     val hasSelection = selectedLayer != null
                     val topControls = listOf(
-                        TopBarControlSpec.Action(
-                            id = "top_delete",
-                            icon = Icons.Rounded.DeleteOutline,
-                            label = "Delete",
-                            enabled = hasSelection,
-                            tag = "top_delete_button",
-                            onClick = { selectedLayer?.let { viewModel.deleteLayer(it.id) } }
-                        ),
                         TopBarControlSpec.Action(
                             id = "top_corner_pin",
                             icon = Icons.Rounded.Transform,
@@ -513,14 +459,6 @@ fun EditorScreen(
                             highlightColor = StudioAmber,
                             tag = "top_tool_crop",
                             onClick = { viewModel.openToolDrawer(ToolDrawerTab.CROP) }
-                        ),
-                        TopBarControlSpec.Lock(
-                            id = "top_lock_s",
-                            shortCode = "S",
-                            label = "Stretch",
-                            isLocked = transformLocks.stretchLocked,
-                            tag = "top_lock_stretch_button",
-                            onClick = { viewModel.toggleStretchLock() }
                         )
                     ).filter { it.id !in settings.hiddenTabIds }
 
@@ -690,7 +628,6 @@ fun EditorScreen(
                         },
                         onSelectLayer = { viewModel.selectLayer(it) },
                         onLayerTapped = { viewModel.onCanvasLayerTapped(it) },
-                        onLayerDoubleTapped = { viewModel.startTextTypingForLayer(it) },
                         onEmptyCanvasTap = { viewModel.onEmptyCanvasAreaTapped() },
                         onDeleteLayer = { viewModel.deleteLayer(it) },
                         onDuplicateLayer = { viewModel.duplicateLayer(it) },
@@ -1060,12 +997,12 @@ fun EditorScreen(
                                 val dockTools = when {
                                     isInTextMode -> listOf(
                                         DockToolSpec(
-                                            id = "dock_font",
-                                            icon = Icons.Rounded.FontDownload,
-                                            label = activeFont?.displayName?.take(8) ?: "Font",
-                                            selected = activeToolDrawer == ToolDrawerTab.FONT,
-                                            tag = "bottom_tool_font",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.FONT) }
+                                            id = "dock_edit_text",
+                                            icon = Icons.Rounded.Edit,
+                                            label = "Edit",
+                                            selected = activeToolDrawer == ToolDrawerTab.TEXT,
+                                            tag = "bottom_tool_edit_text",
+                                            onClick = { viewModel.openTextToolDrawer() }
                                         ),
                                         DockToolSpec(
                                             id = "dock_color",
@@ -1591,38 +1528,6 @@ fun EditorScreen(
                 pendingPhoto = pendingPhoto,
                 onDelete = { viewModel.discardCurrentPendingCrop() },
                 onDone = { crop, shape -> viewModel.commitCurrentPendingCrop(crop, shape) }
-            )
-        }
-
-        if (isTextTypingMode) {
-            TextTypingOverlay(
-                text = draftText,
-                onTextChange = { viewModel.updateDraftText(it) },
-                activeStyle = selectedTextLayer ?: draftTextStyle,
-                activeFont = activeFont,
-                fontRenderEngine = viewModel.fontRenderEngine,
-                onCycleAlign = {
-                    val curAlign = (selectedTextLayer ?: draftTextStyle).align
-                    val nextAlign = when (curAlign) {
-                        TextAlignOption.LEFT -> TextAlignOption.CENTER
-                        TextAlignOption.CENTER -> TextAlignOption.RIGHT
-                        TextAlignOption.RIGHT -> TextAlignOption.LEFT
-                    }
-                    if (selectedTextLayer != null) {
-                        viewModel.updateSelectedTextLayer { it.copy(align = nextAlign) }
-                    } else {
-                        viewModel.updateDraftStyle { it.copy(align = nextAlign) }
-                    }
-                },
-                onSelectColor = { argb ->
-                    if (selectedTextLayer != null) {
-                        viewModel.applyColorToSelectedLayer(argb)
-                    } else {
-                        viewModel.updateDraftStyle { it.copy(colorArgb = argb) }
-                    }
-                },
-                onConfirm = { viewModel.confirmTextBox() },
-                onDismiss = { viewModel.cancelTextTyping() }
             )
         }
     }

@@ -306,33 +306,12 @@ data class LayerAccentStyle(
     val mode: LayerAccentMode = LayerAccentMode.NONE,
     val outlineWidth: Float = 4f,
     val accentColorArgb: Long = 0xFF000000L,
-    val accentOpacity: Float = 1f,
-    val bgCornerRadius: Float = 0f,
-    val bgPadding: Float = 0f,
-    val bgPaddingLeft: Float = 0f,
-    val bgPaddingRight: Float = 0f,
-    val bgPaddingTop: Float = 0f,
-    val bgPaddingBottom: Float = 0f,
+    val bgCornerRadius: Float = 16f,
+    val bgPadding: Float = 14f,
     val shadowBlur: Float = 12f,
-    val shadowDistance: Float = 0f,
-    val shadowSpread: Float = 10f
+    val shadowDistance: Float = 10f
 ) {
     fun isEnabled(): Boolean = mode != LayerAccentMode.NONE
-
-    private val hasSidePaddingOverride: Boolean
-        get() = bgPaddingLeft != 0f || bgPaddingRight != 0f || bgPaddingTop != 0f || bgPaddingBottom != 0f
-
-    val effectiveBgPaddingLeft: Float
-        get() = if (hasSidePaddingOverride) bgPaddingLeft else bgPadding
-
-    val effectiveBgPaddingRight: Float
-        get() = if (hasSidePaddingOverride) bgPaddingRight else bgPadding
-
-    val effectiveBgPaddingTop: Float
-        get() = if (hasSidePaddingOverride) bgPaddingTop else bgPadding
-
-    val effectiveBgPaddingBottom: Float
-        get() = if (hasSidePaddingOverride) bgPaddingBottom else bgPadding
 }
 
 @Serializable
@@ -458,7 +437,7 @@ data class BackgroundConfig(
 )
 
 val EditorLayer.flipH: Boolean get() = flipHorizontal
-val EditorLayer.flipV: Boolean get() = flipVertical
+val EditorLayer.flipV: Boolean get() = false
 
 
 @Serializable
@@ -478,7 +457,6 @@ sealed interface EditorLayer {
     val stretchX: Float
     val stretchY: Float
     val flipHorizontal: Boolean
-    val flipVertical: Boolean
     val rotationDeg: Float
     val opacity: Float
     val visible: Boolean
@@ -499,7 +477,6 @@ sealed interface EditorLayer {
         stretchX: Float = this.stretchX,
         stretchY: Float = this.stretchY,
         flipHorizontal: Boolean = this.flipHorizontal,
-        flipVertical: Boolean = this.flipVertical,
         rotationDeg: Float = this.rotationDeg,
         opacity: Float = this.opacity,
         visible: Boolean = this.visible,
@@ -545,7 +522,6 @@ data class ImageLayer(
     override val stretchX: Float = 1f,
     override val stretchY: Float = 1f,
     override val flipHorizontal: Boolean = false,
-    override val flipVertical: Boolean = false,
     override val rotationDeg: Float = 0f,
     override val opacity: Float = 1f,
     override val visible: Boolean = true,
@@ -564,7 +540,6 @@ data class ImageLayer(
         stretchX: Float,
         stretchY: Float,
         flipHorizontal: Boolean,
-        flipVertical: Boolean,
         rotationDeg: Float,
         opacity: Float,
         visible: Boolean,
@@ -576,7 +551,6 @@ data class ImageLayer(
         stretchX = stretchX,
         stretchY = stretchY,
         flipHorizontal = flipHorizontal,
-        flipVertical = flipVertical,
         rotationDeg = rotationDeg,
         opacity = opacity,
         visible = visible,
@@ -622,21 +596,16 @@ data class TextLayer(
     val align: TextAlignOption = TextAlignOption.CENTER,
     val isBold: Boolean = false,
     val isItalic: Boolean = false,
-    val isUnderline: Boolean = false,
-    val isStrikethrough: Boolean = false,
-    val textCaseMode: TextCaseMode? = null,
     val bgPillEnabled: Boolean = false,
     val bgPillColorArgb: Long = 0xAA161B26,
     val wrapWidthNorm: Float? = null,
     val accent: LayerAccentStyle = LayerAccentStyle(),
-    val preset: TextStylePreset = TextStylePreset.NONE,
     override val offsetXNorm: Float = 0f,
     override val offsetYNorm: Float = 0f,
     override val scale: Float = 1f,
     override val stretchX: Float = 1f,
     override val stretchY: Float = 1f,
     override val flipHorizontal: Boolean = false,
-    override val flipVertical: Boolean = false,
     override val rotationDeg: Float = 0f,
     override val opacity: Float = 1f,
     override val visible: Boolean = true,
@@ -657,8 +626,7 @@ data class TextLayer(
             glowColorArgb = glowColorArgb,
             glowSpread = glowSpread,
             glowSize = glowSize,
-            accent = accent,
-            preset = preset
+            accent = accent
         )
 
     override fun withBaseTransform(
@@ -668,7 +636,6 @@ data class TextLayer(
         stretchX: Float,
         stretchY: Float,
         flipHorizontal: Boolean,
-        flipVertical: Boolean,
         rotationDeg: Float,
         opacity: Float,
         visible: Boolean,
@@ -680,7 +647,6 @@ data class TextLayer(
         stretchX = stretchX,
         stretchY = stretchY,
         flipHorizontal = flipHorizontal,
-        flipVertical = flipVertical,
         rotationDeg = rotationDeg,
         opacity = opacity,
         visible = visible,
@@ -711,8 +677,7 @@ data class TextLayer(
         glowColorArgb = effectStyle.glowColorArgb,
         glowSpread = effectStyle.glowSpread,
         glowSize = effectStyle.glowSize,
-        accent = effectStyle.accent,
-        preset = effectStyle.preset
+        accent = effectStyle.accent
     )
 
     fun withTextWrapWidth(wrapWidthNorm: Float?): TextLayer = copy(wrapWidthNorm = wrapWidthNorm)
@@ -731,7 +696,6 @@ data class GroupLayer(
     override val stretchX: Float = 1f,
     override val stretchY: Float = 1f,
     override val flipHorizontal: Boolean = false,
-    override val flipVertical: Boolean = false,
     override val rotationDeg: Float = 0f,
     override val opacity: Float = 1f,
     override val visible: Boolean = true,
@@ -752,7 +716,6 @@ data class GroupLayer(
         stretchX: Float,
         stretchY: Float,
         flipHorizontal: Boolean,
-        flipVertical: Boolean,
         rotationDeg: Float,
         opacity: Float,
         visible: Boolean,
@@ -764,7 +727,6 @@ data class GroupLayer(
         stretchX = stretchX,
         stretchY = stretchY,
         flipHorizontal = flipHorizontal,
-        flipVertical = flipVertical,
         rotationDeg = rotationDeg,
         opacity = opacity,
         visible = visible,

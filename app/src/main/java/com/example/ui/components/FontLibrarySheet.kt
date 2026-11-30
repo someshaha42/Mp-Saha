@@ -27,19 +27,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,8 +44,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -79,7 +74,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.roundToInt
 import com.example.fonts.FontClassification
 import com.example.fonts.FontDiagnosticsSnapshot
 import com.example.fonts.FontImportProgress
@@ -92,6 +86,7 @@ import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioPurple
 import com.example.ui.theme.StudioTeal
+import kotlin.math.roundToInt
 
 private enum class FontFilterCategory(val label: String) {
     ALL("All"),
@@ -119,17 +114,12 @@ fun FontLibrarySheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(FontFilterCategory.ALL) }
     var inspectedFont by remember { mutableStateOf<FontMetadata?>(null) }
-    var showDiagnosticsDialog by remember { mutableStateOf(false) }
 
-    val filteredFonts = remember(fonts, searchQuery, activeFilter) {
+    val filteredFonts = remember(fonts, activeFilter) {
         fonts.filter { font ->
-            val matchesQuery = searchQuery.isBlank() ||
-                font.displayName.contains(searchQuery, ignoreCase = true) ||
-                font.fileName.contains(searchQuery, ignoreCase = true)
-            val matchesCat = when (activeFilter) {
+            when (activeFilter) {
                 FontFilterCategory.ALL -> true
                 FontFilterCategory.STANDARD -> font.classification == FontClassification.STANDARD_TEXT
                 FontFilterCategory.COLOR_EMOJI ->
@@ -138,7 +128,6 @@ fun FontLibrarySheet(
                 FontFilterCategory.SYMBOLS -> font.classification == FontClassification.SYMBOL_UNICODE
                 FontFilterCategory.IMPORTED -> font.source == FontSource.IMPORTED
             }
-            matchesQuery && matchesCat
         }
     }
 
@@ -155,6 +144,7 @@ fun FontLibrarySheet(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Top bar: Back | Fonts (N) | Single top-right Import button (handles ZIP/RAR/7Z/TTF/OTF/TTC/WOFF)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -168,32 +158,16 @@ fun FontLibrarySheet(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
-                IconButton(
+                FilledTonalButton(
                     onClick = onImportFontsClick,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier.testTag("font_library_top_import_button")
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Import Fonts")
+                    Icon(Icons.Rounded.Add, contentDescription = "Import Fonts", modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Import", fontWeight = FontWeight.Bold)
                 }
             }
-
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("font_search_input")
-            )
 
             Row(
                 modifier = Modifier
@@ -259,18 +233,17 @@ fun FontLibrarySheet(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 16.dp)
             ) {
                 items(
                     items = filteredFonts,
                     key = { it.id },
                     contentType = { "font_card" }
                 ) { font ->
-                    val isSelected = font.id == selectedFontId
                     FontPreviewCard(
                         font = font,
-                        isSelected = isSelected,
+                        isSelected = font.id == selectedFontId,
                         renderEngine = renderEngine,
                         onSelect = {
                             onSelectFont(font.id)
@@ -281,61 +254,6 @@ fun FontLibrarySheet(
                             { onDeleteFont(font.id) }
                         } else null
                     )
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = onImportFontsClick,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("import_fonts_button"),
-                        shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = StudioAzure,
-                            contentColor = Color.White
-                        )
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Import Font", fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-
-                    OutlinedButton(
-                        onClick = onImportArchiveClick,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("import_font_archive_button"),
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Icon(Icons.Rounded.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("ZIP / RAR / 7Z", maxLines = 1)
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        onRefreshDiagnostics()
-                        showDiagnosticsDialog = true
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("font_diagnostics_button"),
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Diagnostics")
                 }
             }
         }
@@ -351,14 +269,6 @@ fun FontLibrarySheet(
                 onDismiss()
             },
             onDismiss = { inspectedFont = null }
-        )
-    }
-
-    if (showDiagnosticsDialog) {
-        FontDiagnosticsDialog(
-            diagnostics = diagnostics,
-            importHistory = importHistory,
-            onDismiss = { showDiagnosticsDialog = false }
         )
     }
 }
@@ -385,7 +295,7 @@ private fun FontPreviewCard(
     val previewSample = remember(font.id) {
         when (font.classification) {
             FontClassification.COLOR_EMOJI -> "😀 🥰 🚀 🌈 🎨 ✨"
-            FontClassification.MIXED_TEXT_COLOR_EMOJI -> "Aa Bb 123 😀 ������ 🎨"
+            FontClassification.MIXED_TEXT_COLOR_EMOJI -> "Aa Bb 123 😀 🚀 🎨"
             FontClassification.SYMBOL_UNICODE -> "★ ✦ ◆ ♛ ♫ ☀ Aa 123"
             else -> "Aa Bb Cc 123"
         }
@@ -506,6 +416,7 @@ fun FontSpecimenText(
     val fontFamily = remember(typeface) {
         typeface?.let { FontFamily(it) } ?: FontFamily.Default
     }
+
     Text(
         text = text,
         fontFamily = fontFamily,
@@ -657,42 +568,6 @@ private fun FontDetailZoomDialog(
             Button(onClick = onSelectAndClose) { Text("Use Font") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        }
-    )
-}
-
-@Composable
-private fun FontDiagnosticsDialog(
-    diagnostics: FontDiagnosticsSnapshot,
-    importHistory: List<ImportHistoryEntry>,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Font Diagnostics", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text("Fonts: ${diagnostics.totalFonts} (Bundled: ${diagnostics.bundledCount}, Imported: ${diagnostics.importedCount})")
-                Text("LRU Cache: ${diagnostics.cacheEntryCount} entries • ${diagnostics.cacheMemoryBytes / 1024} KB / ${diagnostics.cacheMaxBytes / (1024 * 1024)} MB")
-                Text("Hit/Miss: ${diagnostics.cacheHitCount} / ${diagnostics.cacheMissCount}")
-                Text("Last Raster: ${"%.2f".format(diagnostics.lastRasterizationMs)} ms")
-                HorizontalDivider()
-                diagnostics.activeFontDiagnostics.forEach { line ->
-                    Text("• $line", style = MaterialTheme.typography.bodyMedium)
-                }
-                if (importHistory.isNotEmpty()) {
-                    HorizontalDivider()
-                    importHistory.take(5).forEach { entry ->
-                        Text("• ${entry.sourceLabel}: +${entry.importedCount}", style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            }
-        },
-        confirmButton = {
             TextButton(onClick = onDismiss) { Text("Close") }
         }
     )

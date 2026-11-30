@@ -101,18 +101,18 @@ fun PixelForgeApp(viewModel: StudioViewModel = viewModel()) {
         if (uri != null) viewModel.applyBackgroundImageFromUri(uri)
     }
 
-    // SAF Multi-Document Picker for Custom Fonts (TTF, OTF, TTC, OTC, WOFF, WOFF2)
+    // Unified SAF Multi-Document Picker for Fonts (TTF/OTF/TTC/WOFF) and Archives (ZIP/RAR/7Z/TAR/etc.)
     val fontFilesLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = OpenMultipleDocuments()
     ) { uris ->
-        if (uris.isNotEmpty()) viewModel.importFontFiles(uris)
+        if (uris.isNotEmpty()) viewModel.importAnyFontsOrArchives(uris)
     }
 
     // SAF Document Picker for Compressed Font Archives (ZIP, RAR, 7Z, TAR, GZ, BZ2, XZ)
     val fontArchiveLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = OpenDocument()
     ) { uri ->
-        if (uri != null) viewModel.importFontArchive(uri)
+        if (uri != null) viewModel.importAnyFontsOrArchives(listOf(uri))
     }
 
     PixelForgeTheme(darkTheme = settings.isDarkTheme) {

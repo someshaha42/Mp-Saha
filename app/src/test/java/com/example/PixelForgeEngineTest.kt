@@ -1,0 +1,1447 @@
+package com.example
+
+import android.content.Context
+import android.graphics.Color
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.MediaStorageManager
+import com.example.data.ProjectDatabase
+import com.example.data.ProjectRepository
+import com.example.fonts.ColorTableType
+import com.example.fonts.FontArchiveExtractor
+import com.example.fonts.FontClassification
+import com.example.fonts.FontRenderEngine
+import com.example.fonts.FontRepository
+import com.example.fonts.TrueTypeTableParser
+import com.example.data.LayerTransformMatrix
+import com.example.model.BackgroundConfig
+import com.example.model.CanvasDimensions
+import com.example.model.CornerPinOffsets
+import com.example.model.EmojiSourceMode
+import com.example.model.ExportImageFormat
+import com.example.model.ExportResolutionPreset
+import com.example.model.GroupLayer
+import com.example.model.ImageAdjustments
+import com.example.model.ImageCropRect
+import com.example.model.ImageCropShape
+import com.example.model.ImageLayer
+import com.example.model.Layer3DTransform
+import com.example.model.LayerBlendMode
+import com.example.model.LayerEffectStyle
+import com.example.model.ProjectDocument
+import com.example.model.TextCaseMode
+import com.example.model.TextCaseTransformer
+import com.example.model.TextLayer
+import com.example.ui.StudioViewModel
+import com.example.ui.ToolDrawerTab
+import com.example.ui.TransformLockState
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class PixelForgeEngineTest {
+
+    private val context: Context
+        get() = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun bundledFontsLoadDynamicallyAndDefaultRobotoIsProtected() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+
+            val loaded = repo.fonts.value
+            assertTrue("Expected bundled fonts from assets/Fonts/", loaded.size >= 10)
+            val roboto = loaded.firstOrNull { it.displayName.contains("Roboto", ignoreCase = true) }
+            assertNotNull("Roboto must be bundled as mandatory default font", roboto)
+            assertTrue(roboto!!.isDefaultMandatory)
+            assertFalse("Mandatory default font must never be deletable", repo.deleteImportedFont(roboto.id))
+
+            val lobster = loaded.firstOrNull { it.displayName.contains("Lobster", ignoreCase = true) }
+            assertNotNull("Distinct display font Lobster must be loaded", lobster)
+            assertNotEquals(renderEngine.getTypeface(roboto.id), renderEngine.getTypeface(lobster!!.id))
+        }
+    }
+
+    @Test
+    fun textCaseTransformerAppliesLowerUpperAndTitleCaseAcrossLines() {
+        val raw = "hELLO wORLD!\nsecond line   here 😀"
+        assertEquals(
+            "hello world!\nsecond line   here 😀",
+            TextCaseTransformer.apply(raw, TextCaseMode.LOWERCASE)
+        )
+        assertEquals(
+            "HELLO WORLD!\nSECOND LINE   HERE 😀",
+            TextCaseTransformer.apply(raw, TextCaseMode.UPPERCASE)
+        )
+        assertEquals(
+            "Hello World!\nSecond Line   Here 😀",
+            TextCaseTransformer.apply(raw, TextCaseMode.TITLE_CASE)
+        )
+    }
+
+    @Test
+    fun arrangementBySelectionOrderPlacesFirstSelectedOnTopAndSupportsSwap() {
+        val a = TextLayer(id = "A", text = "First")
+        val b = TextLayer(id = "B", text = "Second")
+        val c = ImageLayer(id = "C", uriString = "/tmp/c.png", originalWidth = 100, originalHeight = 100)
+
+        // Stack bottom->top: [A, B, C]; select B 1st and A 2nd -> arrangeTop puts C below, then A, then B on very top!
+        val doc = ProjectDocument(
+            layers = listOf(a, b, c),
+            selectedLayerId = "A",
+            selectionOrder = listOf("B", "A")
+        )
+        val topArranged = StudioViewModel.applyArrangementToTop(doc)
+        assertEquals(listOf("C", "A", "B"), topArranged.layers.map { it.id })
+
+        val bottomArranged = StudioViewModel.applyArrangementToBottom(topArranged)
+        assertEquals(listOf("A", "B", "C"), bottomArranged.layers.map { it.id })
+
+        // Swap/Reverse reverses both selectionOrder and mutual stack positions!
+        val swapped = StudioViewModel.applySwapOrReverseArrangement(topArranged)
+        assertEquals(listOf("A", "B"), swapped.selectionOrder)
+        assertEquals(listOf("C", "B", "A"), swapped.layers.map { it.id })
+    }
+
+    @Test
+    fun nonDestructiveGroupExpandCollapsePreservesChildPropertiesAndRenders() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+
+            val tLayer = TextLayer(
+                id = "t1",
+                text = "Group Title",
+                fontId = repo.selectedFontId.value,
+                offsetXNorm = 0.12f,
+                offsetYNorm = -0.15f,
+                rotationDeg = 18f,
+                scale = 1.4f
+            )
+            val sLayer = TextLayer(id = "s1", text = "Child 2", offsetXNorm = -0.2f, offsetYNorm = 0.1f)
+            val doc = ProjectDocument(
+                layers = listOf(tLayer, sLayer),
+                selectedLayerId = "s1",
+                selectionOrder = listOf("t1", "s1")
+            )
+
+            val groupedDoc = StudioViewModel.createGroupFromSelection(doc, setOf("t1", "s1"))
+            assertEquals(1, groupedDoc.layers.size)
+            val group = groupedDoc.layers.first() as GroupLayer
+            assertFalse(group.isExpanded)
+            assertEquals(2, group.children.size)
+
+            // Child transforms remain untouched non-destructively
+            val preservedText = group.children.first() as TextLayer
+            assertEquals(0.12f, preservedText.offsetXNorm, 0.0001f)
+            assertEquals(-0.15f, preservedText.offsetYNorm, 0.0001f)
+            assertEquals(18f, preservedText.rotationDeg, 0.0001f)
+            assertEquals(1.4f, preservedText.scale, 0.0001f)
+
+            // Render bitmap with grouped layer succeeds cleanly
+            val mediaManager = MediaStorageManager(context)
+            val bmp = mediaManager.renderProjectToBitmap(groupedDoc, renderEngine, 240, 240)
+            assertEquals(240, bmp.width)
+            bmp.recycle()
+
+            // Ungroup restores independent layers
+            val ungrouped = StudioViewModel.ungroupInDocument(groupedDoc, group.id)
+            assertEquals(listOf("t1", "s1"), ungrouped.layers.map { it.id })
+        }
+    }
+
+    @Test
+    fun parserDetectsColrCpalAndBitmapStrikeTables() {
+        val fakeColrFont = buildMinimalSfnt(
+            listOf("head", "maxp", "COLR", "CPAL", "cmap")
+        )
+        val parsed = TrueTypeTableParser.inspectBytes(fakeColrFont, "EmojiColor.ttf")
+        assertTrue(parsed.isValid)
+        assertEquals(ColorTableType.COLR_CPAL, parsed.colorTableType)
+        assertEquals(FontClassification.COLOR_EMOJI, parsed.classification)
+    }
+
+    @Test
+    fun archiveExtractorBlocksZipSlipAndExtractsNestedFontsSafely() {
+        runBlocking {
+            val extractor = FontArchiveExtractor(context)
+            val zipFile = File(context.cacheDir, "test_fonts_bundle.zip")
+            val robotoBytes = context.assets.open("Fonts/Roboto.ttf").use { it.readBytes() }
+
+            ZipOutputStream(FileOutputStream(zipFile)).use { zos ->
+                zos.putNextEntry(ZipEntry("nested/folder/ValidRoboto.ttf"))
+                zos.write(robotoBytes)
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("nested/readme.txt"))
+                zos.write("ignore me".toByteArray())
+                zos.closeEntry()
+            }
+
+            var extractedCount = 0
+            var skipped = 0
+            extractor.extractAndProcess(zipFile, "test_fonts_bundle.zip") { outcome ->
+                extractedCount = outcome.candidates.size
+                skipped = outcome.skippedNonFonts
+            }
+            assertEquals(1, extractedCount)
+            assertEquals(1, skipped)
+            zipFile.delete()
+        }
+    }
+
+    @Test
+    fun glyphCacheDoesNotUpscaleLowResolutionEntries() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+
+            val fontId = repo.selectedFontId.value
+            val bmp100 = renderEngine.getOrRenderGlyphBitmap(fontId, "Aa", targetFontPx = 36)
+            val bmp400 = renderEngine.getOrRenderGlyphBitmap(fontId, "Aa", targetFontPx = 144)
+            assertTrue(
+                "400% zoom glyph bitmap (${bmp400.width}px) must exceed 100% zoom (${bmp100.width}px)",
+                bmp400.width > bmp100.width
+            )
+        }
+    }
+
+    @Test
+    fun transparentPngExportPreservesAlphaAndExcludesCheckerboard() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+
+            val mediaManager = MediaStorageManager(context)
+            val doc = ProjectDocument(
+                canvas = CanvasDimensions.SQUARE_1_1,
+                background = BackgroundConfig(
+                    checkerboardPreviewEnabled = true
+                ),
+                layers = listOf(
+                    TextLayer(text = "Hi", fontId = repo.selectedFontId.value, fontSizeSp = 24f)
+                )
+            )
+            val exported = mediaManager.renderProjectToBitmap(doc, renderEngine, 200, 200)
+            val cornerPixel = exported.getPixel(0, 0)
+            assertEquals(0, Color.alpha(cornerPixel))
+            exported.recycle()
+        }
+    }
+
+    @Test
+    fun customRatioAndPixelDimensionsSyncBidirectionally() {
+        val fromRatio = CanvasDimensions.fromRatioInput("9:16")
+        assertNotNull(fromRatio)
+        assertEquals(9, fromRatio!!.ratioWidth)
+        assertEquals(16, fromRatio.ratioHeight)
+        assertEquals(1080, fromRatio.exportWidth)
+        assertEquals(1920, fromRatio.exportHeight)
+        assertTrue(fromRatio.isCustom)
+
+        val fromPixels = CanvasDimensions.fromPixelInput("1920x1080")
+        assertNotNull(fromPixels)
+        assertEquals("16:9", fromPixels!!.label)
+        assertEquals(1920, fromPixels.exportWidth)
+        assertEquals(1080, fromPixels.exportHeight)
+    }
+
+    @Test
+    fun addingImageLayerDoesNotChangeDefaultSquareCanvas() {
+        val initial = ProjectDocument(canvas = CanvasDimensions.SQUARE_1_1)
+        val widePhoto = ImageLayer(
+            uriString = "/tmp/wide.jpg",
+            originalWidth = 1920,
+            originalHeight = 1080
+        )
+        val updated = initial.copy(layers = initial.layers + widePhoto)
+        assertEquals("1:1", updated.canvas.label)
+        assertEquals(1080, updated.canvas.exportWidth)
+        assertEquals(1080, updated.canvas.exportHeight)
+    }
+
+    @Test
+    fun emojiRunSegmentationSeparatesTextAndEmojiInDualFontMode() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+
+            val sample = "Hello 😀🚀 World"
+            val segments = FontRenderEngine.segmentEmojiRuns(sample)
+            assertEquals(3, segments.size)
+            assertFalse(segments[0].isEmoji)
+            assertTrue(segments[1].isEmoji)
+            assertFalse(segments[2].isEmoji)
+
+            val spanSystem = renderEngine.buildStyledSpannable(
+                text = sample,
+                layerFontId = "bundled:Roboto.ttf",
+                emojiSourceMode = EmojiSourceMode.SYSTEM
+            )
+            val spans = spanSystem.getSpans(0, sample.length, Any::class.java)
+            assertEquals(1, spans.size)
+            assertEquals(segments[1].start, spanSystem.getSpanStart(spans[0]))
+            assertEquals(segments[1].end, spanSystem.getSpanEnd(spans[0]))
+        }
+    }
+
+    @Test
+    fun imageAdjustmentsIdentityAndColorMatrixCheck() {
+        val identity = ImageAdjustments()
+        assertTrue(identity.isIdentity())
+        val adjusted = identity.copy(exposure = 0.4f, contrast = 0.2f, saturation = -0.3f, hue = 25f)
+        assertFalse(adjusted.isIdentity())
+        val cm = MediaStorageManager.buildColorMatrix(adjusted)
+        assertEquals(20, cm.array.size)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun visibleNonEmojiTextRendersWithOpaqueAlphaPixels() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+
+            val mediaManager = MediaStorageManager(context)
+            val doc = ProjectDocument(
+                canvas = CanvasDimensions.SQUARE_1_1,
+                background = BackgroundConfig(
+                    checkerboardPreviewEnabled = false
+                ),
+                layers = listOf(
+                    TextLayer(
+                        text = "ABC Hello",
+                        fontId = repo.selectedFontId.value,
+                        fontSizeSp = 48f,
+                        colorArgb = 0xFFFFFFFFL,
+                        opacity = 1f
+                    )
+                )
+            )
+            val rendered = mediaManager.renderProjectToBitmap(doc, renderEngine, 240, 240)
+            var maxAlpha = 0
+            var opaqueWhitePixels = 0
+            for (y in 40 until 200) {
+                for (x in 20 until 220) {
+                    val px = rendered.getPixel(x, y)
+                    val a = Color.alpha(px)
+                    if (a > maxAlpha) maxAlpha = a
+                    if (a > 200 && Color.red(px) > 200 && Color.green(px) > 200 && Color.blue(px) > 200) {
+                        opaqueWhitePixels++
+                    }
+                }
+            }
+            rendered.recycle()
+            assertTrue(
+                "Expected opaque white alphabet text pixels (maxAlpha=$maxAlpha, whitePixels=$opaqueWhitePixels)",
+                maxAlpha > 200 && opaqueWhitePixels > 25
+            )
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun imageCropRectAndNonUniformStretchRenderCleanly() {
+        runBlocking {
+            val rawCrop = ImageCropRect(left = -0.2f, top = 0.2f, right = 0.25f, bottom = 1.4f)
+            val normalized = rawCrop.normalized()
+            assertEquals(0f, normalized.left, 0.0001f)
+            assertEquals(0.2f, normalized.top, 0.0001f)
+            assertEquals(0.25f, normalized.right, 0.0001f)
+            assertEquals(1f, normalized.bottom, 0.0001f)
+            assertFalse(normalized.isFull())
+
+            val sourceFile = File(context.cacheDir, "crop_test_src.png")
+            val srcBmp = android.graphics.Bitmap.createBitmap(100, 100, android.graphics.Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(srcBmp)
+            val leftPaint = android.graphics.Paint().apply { color = Color.RED }
+            val rightPaint = android.graphics.Paint().apply { color = Color.BLUE }
+            c.drawRect(0f, 0f, 50f, 100f, leftPaint)
+            c.drawRect(50f, 0f, 100f, 100f, rightPaint)
+            FileOutputStream(sourceFile).use { out ->
+                srcBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            }
+            srcBmp.recycle()
+
+            val renderEngine = FontRenderEngine(context)
+            val mediaManager = MediaStorageManager(context)
+            val doc = ProjectDocument(
+                canvas = CanvasDimensions.SQUARE_1_1,
+                background = BackgroundConfig(
+                    checkerboardPreviewEnabled = false
+                ),
+                layers = listOf(
+                    ImageLayer(
+                        uriString = sourceFile.absolutePath,
+                        originalWidth = 100,
+                        originalHeight = 100,
+                        crop = ImageCropRect(left = 0f, top = 0f, right = 0.4f, bottom = 1f),
+                        stretchX = 1.5f,
+                        stretchY = 0.7f
+                    )
+                )
+            )
+            val rendered = mediaManager.renderProjectToBitmap(doc, renderEngine, 240, 240)
+            val centerPx = rendered.getPixel(120, 120)
+            assertTrue("Cropped left region must render red center pixel", Color.red(centerPx) > 200)
+            assertTrue("Cropped left region must exclude blue right half", Color.blue(centerPx) < 40)
+            rendered.recycle()
+            sourceFile.delete()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun imageLayerColorTintAppliesAndResetsToDefault() {
+        runBlocking {
+            val sourceFile = File(context.cacheDir, "tint_test_src.png")
+            val srcBmp = android.graphics.Bitmap.createBitmap(80, 80, android.graphics.Bitmap.Config.ARGB_8888)
+            srcBmp.eraseColor(Color.RED)
+            FileOutputStream(sourceFile).use { out ->
+                srcBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            }
+            srcBmp.recycle()
+
+            val renderEngine = FontRenderEngine(context)
+            val mediaManager = MediaStorageManager(context)
+            val tintedLayer = ImageLayer(
+                uriString = sourceFile.absolutePath,
+                originalWidth = 80,
+                originalHeight = 80,
+                tintColorArgb = 0xFF00FF00L
+            )
+            val tintedDoc = ProjectDocument(
+                canvas = CanvasDimensions.SQUARE_1_1,
+                background = BackgroundConfig(checkerboardPreviewEnabled = false),
+                layers = listOf(tintedLayer)
+            )
+            val tintedBmp = mediaManager.renderProjectToBitmap(tintedDoc, renderEngine, 160, 160)
+            val centerTinted = tintedBmp.getPixel(80, 80)
+            assertTrue("Green tint must cover red base photo", Color.green(centerTinted) > 200 && Color.red(centerTinted) < 40)
+            tintedBmp.recycle()
+
+            val resetDoc = tintedDoc.copy(layers = listOf(tintedLayer.copy(tintColorArgb = null)))
+            val resetBmp = mediaManager.renderProjectToBitmap(resetDoc, renderEngine, 160, 160)
+            val centerReset = resetBmp.getPixel(80, 80)
+            assertTrue("Default reset must restore original red pixels", Color.red(centerReset) > 200 && Color.green(centerReset) < 40)
+            resetBmp.recycle()
+            sourceFile.delete()
+        }
+    }
+
+    @Test
+    fun blankOrUnconfirmedDraftTextIsNeverAddedToCanvas() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        assertEquals(0, vm.document.value.layers.size)
+
+        // Blank text + checkmark must not add a layer
+        vm.startNewTextDraft()
+        assertEquals(ToolDrawerTab.TEXT, vm.activeToolDrawer.value)
+        vm.confirmTextBox()
+        assertEquals(0, vm.document.value.layers.size)
+        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
+
+        // Typed draft + Back/Dismiss without checkmark must not add a layer
+        vm.startNewTextDraft()
+        vm.updateDraftText("Unsaved Draft")
+        vm.closeToolDrawer()
+        assertEquals(0, vm.document.value.layers.size)
+        assertEquals("", vm.draftText.value)
+
+        // Typed draft + checkmark adds 1 layer
+        vm.startNewTextDraft()
+        vm.updateDraftText("Confirmed Headline")
+        vm.confirmTextBox()
+        assertEquals(1, vm.document.value.layers.size)
+        assertEquals("Confirmed Headline", (vm.document.value.layers.first() as TextLayer).text)
+    }
+
+    @Test
+    fun directBackDismissesDrawersWhilePreservingAppliedColorAndOpacity() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        val id = vm.addTextLayer("Color Test")!!
+        vm.openToolDrawer(ToolDrawerTab.COLOR)
+        vm.setShowLayersDrawer(true)
+        vm.applyColorToSelectedLayer(0x80FF4D4FL)
+        vm.setSelectedLayerOpacity(0.6f)
+
+        // Tap empty canvas shortcut ("direct back")
+        vm.dismissAllOverlaysAndSelection()
+
+        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
+        assertTrue("Layers drawer must remain sticky across empty canvas taps", vm.showLayersDrawer.value)
+        assertEquals(null, vm.document.value.selectedLayerId)
+        val savedLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
+        assertEquals(0x80FF4D4FL, savedLayer.colorArgb)
+        assertEquals(0.6f, savedLayer.opacity, 0.001f)
+    }
+
+    @Test
+    fun anchoredOneSideStretchKeepsOppositeEdgePinned() {
+        val baseLayer = TextLayer(
+            id = "s_anchor",
+            text = "Anchor",
+            offsetXNorm = 0f,
+            offsetYNorm = 0f,
+            scale = 1f,
+            stretchX = 1f,
+            stretchY = 1f,
+            rotationDeg = 0f
+        )
+        // Drag right edge (+1, 0) rightwards by +40px on a 100x100 box inside 400x400 canvas:
+        // Old left edge = 200 - 50 = 150px. New width = 140px, center shifts +20px -> 220px.
+        // New left edge = 220 - 70 = 150px (pinned!), new right edge = 220 + 70 = 290px.
+        val stretched = StudioViewModel.computeAnchoredStretchTransform(
+            layer = baseLayer,
+            signX = 1f,
+            signY = 0f,
+            screenLocalDeltaX = 40f,
+            screenLocalDeltaY = 0f,
+            boxWpx = 100f,
+            boxHpx = 100f,
+            canvasWpx = 400f,
+            canvasHpx = 400f
+        )
+        assertEquals(1.4f, stretched.stretchX, 0.001f)
+        assertEquals(1.0f, stretched.stretchY, 0.001f)
+        assertEquals(0.05f, stretched.offsetXNorm, 0.001f) // 20px / 400px
+        assertEquals(0f, stretched.offsetYNorm, 0.001f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun resolutionTargetsAndJpgCompositeWhiteOpaqueWorkCleanly() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+            val mediaManager = MediaStorageManager(context)
+
+            val redText = TextLayer(
+                text = "H",
+                fontId = repo.selectedFontId.value,
+                fontSizeSp = 44f,
+                colorArgb = 0xFFFF0000L
+            )
+            val doc = ProjectDocument(
+                canvas = CanvasDimensions.SQUARE_1_1,
+                background = BackgroundConfig(
+                    checkerboardPreviewEnabled = false
+                ),
+                layers = listOf(redText)
+            )
+
+            // Verify 4K & 2K resolution targets
+            val res4k = MediaStorageManager.computeTargetResolution(
+                CanvasDimensions.fromRatioInput("16:9")!!,
+                ExportResolutionPreset.RES_4K,
+                1080,
+                1080
+            )
+            assertEquals(3840 to 2160, res4k)
+
+            val res2k = MediaStorageManager.computeTargetResolution(
+                CanvasDimensions.SQUARE_1_1,
+                ExportResolutionPreset.RES_2K,
+                1080,
+                1080
+            )
+            assertEquals(2048 to 2048, res2k)
+
+            val resCustom = MediaStorageManager.computeTargetResolution(
+                CanvasDimensions.SQUARE_1_1,
+                ExportResolutionPreset.CUSTOM,
+                1234,
+                777
+            )
+            assertEquals(1234 to 777, resCustom)
+
+            val pngBmp = mediaManager.renderProjectToBitmap(doc, renderEngine, 200, 200)
+            val cornerPx = pngBmp.getPixel(5, 5)
+            assertEquals("Transparent PNG corner must keep zero alpha", 0, Color.alpha(cornerPx))
+            pngBmp.recycle()
+
+            // JPG export must composite white background on transparent canvas
+            val jpgResult = mediaManager.exportImageToAppAndGallery(
+                document = doc,
+                fontRenderEngine = renderEngine,
+                format = ExportImageFormat.JPG,
+                targetWidth = 200,
+                targetHeight = 200
+            )
+            assertTrue(jpgResult.isSuccess)
+            val jpgFile = jpgResult.getOrThrow().first
+            assertTrue(jpgFile.extension.equals("jpg", ignoreCase = true))
+            val decodedJpg = android.graphics.BitmapFactory.decodeFile(jpgFile.absolutePath)
+            assertNotNull(decodedJpg)
+            val jpgCorner = decodedJpg!!.getPixel(5, 5)
+            assertTrue("JPG corner must be white", Color.red(jpgCorner) > 240 && Color.green(jpgCorner) > 240 && Color.blue(jpgCorner) > 240)
+            decodedJpg.recycle()
+            jpgFile.delete()
+        }
+    }
+
+    @Test
+    fun editingExistingTextAutoDeselectsOnCheckAndFirstHoldEntersMultiSelect() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        val id1 = vm.addTextLayer("Hello")!!
+        val id2 = vm.addTextLayer("World")!!
+
+        // Tapping existing text opens Text tool drawer; confirming edits deselects it
+        vm.onCanvasLayerTapped(id1)
+        assertEquals(id1, vm.document.value.selectedLayerId)
+        assertEquals(ToolDrawerTab.TEXT, vm.activeToolDrawer.value)
+        vm.confirmTextBox()
+        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
+        assertEquals(null, vm.document.value.selectedLayerId)
+
+        // Holding first layer immediately enters multi-select mode cleanly
+        vm.enterMultiSelectWithLayer(id1)
+        assertTrue(vm.isMultiSelectMode.value)
+        assertEquals(listOf(id1), vm.document.value.selectionOrder)
+        vm.selectLayer(id2)
+        assertEquals(listOf(id1, id2), vm.document.value.selectionOrder)
+    }
+
+    @Test
+    fun ttfAndOtfImportPreservesExactRawFontDataAndVectorFormat() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+
+            val originalTtfBytes = context.assets.open("Fonts/PlayfairDisplay.ttf").use { it.readBytes() } +
+                byteArrayOf(0, 0, 0, 1)
+            val ttfTemp = File(context.cacheDir, "ImportCheck_${System.nanoTime()}.ttf")
+            ttfTemp.writeBytes(originalTtfBytes)
+
+            val otfBytes = buildMinimalOtfBytes()
+            val otfTemp = File(context.cacheDir, "ImportCheck_${System.nanoTime()}.otf")
+            otfTemp.writeBytes(otfBytes)
+
+            // Make unique so repeat test runs don't hit duplicate cache from filesDir
+            val existingImported = repo.fonts.value.filter { it.source == com.example.fonts.FontSource.IMPORTED }
+            existingImported.forEach { repo.deleteImportedFont(it.id) }
+
+            repo.importFontUris(
+                listOf(
+                    android.net.Uri.fromFile(ttfTemp),
+                    android.net.Uri.fromFile(otfTemp)
+                )
+            )
+
+            val importedTtf = repo.fonts.value.firstOrNull {
+                it.source == com.example.fonts.FontSource.IMPORTED && it.fileName == ttfTemp.name
+            }
+            val importedOtf = repo.fonts.value.firstOrNull {
+                it.source == com.example.fonts.FontSource.IMPORTED && it.fileName == otfTemp.name
+            }
+
+            assertNotNull("Imported TTF must be recognized in FontRepository", importedTtf)
+            assertNotNull("Imported OTF must be recognized in FontRepository", importedOtf)
+            assertEquals(com.example.fonts.FontFormat.TTF, importedTtf!!.format)
+            assertEquals(com.example.fonts.FontFormat.OTF, importedOtf!!.format)
+
+            val storedTtfBytes = File(importedTtf.storagePath).readBytes()
+            val storedOtfBytes = File(importedOtf.storagePath).readBytes()
+            assertTrue("Stored TTF bytes must match original byte-for-byte", originalTtfBytes.contentEquals(storedTtfBytes))
+            assertTrue("Stored OTF bytes must match original byte-for-byte", otfBytes.contentEquals(storedOtfBytes))
+            assertEquals(TrueTypeTableParser.sha256Hex(originalTtfBytes), importedTtf.sha256Hash)
+
+            repo.deleteImportedFont(importedTtf.id)
+            repo.deleteImportedFont(importedOtf.id)
+            ttfTemp.delete()
+            otfTemp.delete()
+        }
+    }
+
+    @Test
+    fun asyncTypefaceLoadingAndBoundedLruHandleLargeFontCollections() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+
+            val base = repo.fonts.value.first { it.fileName == "Roboto.ttf" }
+            val synthetic = (1..1200).map { idx ->
+                base.copy(
+                    id = "synthetic_font_$idx",
+                    displayName = "Synthetic Font $idx",
+                    source = com.example.fonts.FontSource.BUNDLED
+                )
+            }
+            renderEngine.registerFonts(synthetic)
+
+            // Pin one font, then load >110 other fonts asynchronously to trigger LRU eviction cleanly
+            val pinnedId = "synthetic_font_1"
+            renderEngine.loadTypefaceAsync(pinnedId)
+            renderEngine.pinFonts(setOf(pinnedId))
+
+            for (i in 2..115) {
+                val tf = renderEngine.loadTypefaceAsync("synthetic_font_$i")
+                assertNotNull(tf)
+            }
+
+            // Pinned font remains immediately available in memory without synchronous reload
+            assertNotNull("Pinned active document font must remain cached", renderEngine.getCachedTypefaceOrNull(pinnedId))
+
+            val quickDiag = renderEngine.getDiagnosticsSnapshot(includePerFontDetails = false)
+            assertTrue("All 1200+ fonts registered", quickDiag.totalFonts >= 1200)
+            assertTrue("Fast diagnostics omits per-font string list", quickDiag.activeFontDiagnostics.isEmpty())
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun highZoomScaleUpTo100xAndVectorSpecimenRenderCrispOutlines() {
+        runBlocking {
+            val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+            vm.createNewProject()
+            val textId = vm.addTextLayer("Z")!!
+
+            vm.updateCanvasViewportTransform(zoomDelta = 80f, panDx = 0f, panDy = 0f)
+            assertEquals(80f, vm.canvasZoom.value, 0.01f)
+
+            vm.setSelectedLayerScale(60f)
+            val scaledLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+            assertEquals(60f, scaledLayer.scale, 0.01f)
+
+            // Export/render text at 40x scale using vector outline scaling
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+            val mediaManager = MediaStorageManager(context)
+            val bigDoc = ProjectDocument(
+                canvas = CanvasDimensions.SQUARE_1_1,
+                background = BackgroundConfig(checkerboardPreviewEnabled = false),
+                layers = listOf(
+                    TextLayer(
+                        text = "H",
+                        fontId = repo.selectedFontId.value,
+                        fontSizeSp = 12f,
+                        scale = 12f,
+                        colorArgb = 0xFFFFFFFFL
+                    )
+                )
+            )
+            val bmp = mediaManager.renderProjectToBitmap(bigDoc, renderEngine, 240, 240)
+            var opaqueCount = 0
+            for (y in 20 until 220) {
+                for (x in 20 until 220) {
+                    if (Color.alpha(bmp.getPixel(x, y)) > 200) opaqueCount++
+                }
+            }
+            bmp.recycle()
+            assertTrue("High-scale vector text must render substantial crisp pixels (count=$opaqueCount)", opaqueCount > 100)
+
+            // Direct vector specimen draw at 1600% magnification
+            val specBmp = android.graphics.Bitmap.createBitmap(256, 256, android.graphics.Bitmap.Config.ARGB_8888)
+            val specCanvas = android.graphics.Canvas(specBmp)
+            specCanvas.translate(128f, 128f)
+            renderEngine.drawSampleTextVector(
+                canvas = specCanvas,
+                typeface = renderEngine.getTypeface(repo.selectedFontId.value),
+                isPureColorEmojiFont = false,
+                text = "A",
+                fontSizePx = 420f,
+                maxWidthPx = 600f,
+                colorArgb = Color.BLACK
+            )
+            var specOpaque = 0
+            for (y in 0 until 256) {
+                for (x in 0 until 256) {
+                    if (Color.alpha(specBmp.getPixel(x, y)) > 200) specOpaque++
+                }
+            }
+            specBmp.recycle()
+            assertTrue("1600% vector specimen draw must render crisp glyph pixels", specOpaque > 100)
+        }
+    }
+
+    @Test
+    fun transformLocksDefaultAndEnforcementWorkCorrectly() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        val id = vm.addTextLayer("Lock Test")!!
+
+        // Defaults: S=locked (true), Z/R/P=unlocked (false)
+        assertEquals(
+            TransformLockState(stretchLocked = true, zoomLocked = false, rotationLocked = false, positionLocked = false),
+            vm.transformLocks.value
+        )
+
+        // While Stretch is locked, anchored stretch must be ignored
+        vm.transformLayerAnchoredStretch(id, 1f, 0f, 50f, 0f, 100f, 100f, 400f, 400f)
+        var layer = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
+        assertEquals(1f, layer.stretchX, 0.0001f)
+
+        // Unlock Stretch -> anchored stretch works cleanly
+        vm.toggleStretchLock()
+        assertFalse(vm.transformLocks.value.stretchLocked)
+        vm.transformLayerAnchoredStretch(id, 1f, 0f, 40f, 0f, 100f, 100f, 400f, 400f)
+        layer = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
+        assertEquals(1.4f, layer.stretchX, 0.001f)
+
+        // Lock Zoom, Rotation, Position -> transient transform must ignore them
+        vm.toggleZoomLock()
+        vm.toggleRotationLock()
+        vm.togglePositionLock()
+        assertTrue(vm.transformLocks.value.zoomLocked)
+        assertTrue(vm.transformLocks.value.rotationLocked)
+        assertTrue(vm.transformLocks.value.positionLocked)
+
+        val beforeScale = layer.scale
+        val beforeRot = layer.rotationDeg
+        val beforeX = layer.offsetXNorm
+        vm.transformLayerTransient(id, deltaXNorm = 0.25f, deltaYNorm = 0.25f, scaleFactor = 2f, rotationDelta = 45f)
+        layer = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
+        assertEquals(beforeScale, layer.scale, 0.0001f)
+        assertEquals(beforeRot, layer.rotationDeg, 0.0001f)
+        assertEquals(beforeX, layer.offsetXNorm, 0.0001f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun circleCropShapeMasksExportedImageCornersToTransparent() {
+        runBlocking {
+            val sourceFile = File(context.cacheDir, "circle_crop_src.png")
+            val srcBmp = android.graphics.Bitmap.createBitmap(100, 100, android.graphics.Bitmap.Config.ARGB_8888)
+            srcBmp.eraseColor(Color.RED)
+            FileOutputStream(sourceFile).use { out ->
+                srcBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            }
+            srcBmp.recycle()
+
+            val renderEngine = FontRenderEngine(context)
+            val mediaManager = MediaStorageManager(context)
+            val doc = ProjectDocument(
+                canvas = CanvasDimensions.SQUARE_1_1,
+                background = BackgroundConfig(checkerboardPreviewEnabled = false),
+                layers = listOf(
+                    ImageLayer(
+                        uriString = sourceFile.absolutePath,
+                        originalWidth = 100,
+                        originalHeight = 100,
+                        cropShape = ImageCropShape.CIRCLE,
+                        scale = 1.15f
+                    )
+                )
+            )
+            val rendered = mediaManager.renderProjectToBitmap(doc, renderEngine, 200, 200)
+            // Center must be opaque red, corner of circle bounding box must remain transparent!
+            val centerPx = rendered.getPixel(100, 100)
+            val cornerPx = rendered.getPixel(12, 12)
+            assertTrue("Circle crop center must be red", Color.red(centerPx) > 200 && Color.alpha(centerPx) > 200)
+            assertEquals("Circle crop outside corner must be transparent", 0, Color.alpha(cornerPx))
+            rendered.recycle()
+            sourceFile.delete()
+        }
+    }
+
+    @Test
+    fun transactionUndoRedoReversesSmallEditsStepByStepWithoutRemovingLayer() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        val id = vm.addTextLayer("Undo Step Test")!!
+
+        // Transaction 1: small multi-tick drag move collapses into 1 undo step
+        vm.beginTransformTransaction()
+        vm.transformLayerTransient(id, deltaXNorm = 0.04f, deltaYNorm = -0.02f, scaleFactor = 1f, rotationDelta = 0f)
+        vm.transformLayerTransient(id, deltaXNorm = 0.06f, deltaYNorm = -0.03f, scaleFactor = 1f, rotationDelta = 0f)
+        vm.endTransformTransaction()
+
+        // Transaction 2: zoom/rotation adjustment
+        vm.beginTransformTransaction()
+        vm.setSelectedLayerScale(1.8f)
+        vm.setSelectedLayerRotation(24f)
+        vm.endTransformTransaction()
+
+        // Transaction 3: 3D rotation/skew adjustment
+        vm.beginTransformTransaction()
+        vm.updateSelectedLayer3DTransient { it.copy(rotationYDeg = 35f, skewXDeg = 12f) }
+        vm.endTransformTransaction()
+
+        var layer = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
+        assertEquals(0.10f, layer.offsetXNorm, 0.001f)
+        assertEquals(1.8f, layer.scale, 0.001f)
+        assertEquals(24f, layer.rotationDeg, 0.001f)
+        assertEquals(35f, layer.transform3D.rotationYDeg, 0.001f)
+
+        // Undo 3D edit -> layer stays present and move/scale remain
+        vm.undo()
+        layer = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
+        assertEquals(0f, layer.transform3D.rotationYDeg, 0.001f)
+        assertEquals(1.8f, layer.scale, 0.001f)
+
+        // Undo scale + rotation -> move remains
+        vm.undo()
+        layer = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
+        assertEquals(1f, layer.scale, 0.001f)
+        assertEquals(0f, layer.rotationDeg, 0.001f)
+        assertEquals(0.10f, layer.offsetXNorm, 0.001f)
+
+        // Undo slight move -> returns cleanly to origin, layer still exists
+        vm.undo()
+        layer = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
+        assertEquals(0f, layer.offsetXNorm, 0.001f)
+        assertEquals(0f, layer.offsetYNorm, 0.001f)
+
+        // Redo restores move -> scale+rotation -> 3D
+        vm.redo()
+        layer = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
+        assertEquals(0.10f, layer.offsetXNorm, 0.001f)
+
+        vm.redo()
+        layer = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
+        assertEquals(1.8f, layer.scale, 0.001f)
+        assertEquals(24f, layer.rotationDeg, 0.001f)
+
+        vm.redo()
+        layer = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
+        assertEquals(35f, layer.transform3D.rotationYDeg, 0.001f)
+        assertEquals(12f, layer.transform3D.skewXDeg, 0.001f)
+    }
+
+    @Test
+    fun cornerPinLocksAllTransformsAndRestoresPriorLocksOnConfirm() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        val textId = vm.addTextLayer("Perspective Text")!!
+
+        // Configure custom lock state before entering Corner Pin
+        vm.toggleStretchLock() // now false
+        vm.toggleZoomLock()    // now true
+        val priorLocks = TransformLockState(
+            stretchLocked = false,
+            zoomLocked = true,
+            rotationLocked = false,
+            positionLocked = false
+        )
+        assertEquals(priorLocks, vm.transformLocks.value)
+
+        vm.openToolDrawer(ToolDrawerTab.CORNER_PIN)
+        assertEquals(ToolDrawerTab.CORNER_PIN, vm.activeToolDrawer.value)
+        assertEquals(
+            TransformLockState(
+                stretchLocked = true,
+                zoomLocked = true,
+                rotationLocked = true,
+                positionLocked = true
+            ),
+            vm.transformLocks.value
+        )
+
+        // Drag top-left corner pin and finalize transaction
+        vm.beginTransformTransaction()
+        vm.updateSelectedLayerCornerPinTransient(textId, cornerIndex = 0, deltaDxRatio = 0.2f, deltaDyRatio = 0.15f)
+        vm.endTransformTransaction()
+
+        val pinned = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertEquals(0.2f, pinned.cornerPin.tlDx, 0.001f)
+        assertEquals(0.15f, pinned.cornerPin.tlDy, 0.001f)
+
+        // Confirm closes Corner Pin drawer & restores custom locks
+        vm.confirmCornerPin()
+        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
+        assertEquals(priorLocks, vm.transformLocks.value)
+
+        // Corner pin remains applied, and Undo reverses only the corner pin move
+        val afterConfirm = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertEquals(0.2f, afterConfirm.cornerPin.tlDx, 0.001f)
+        vm.undo()
+        val afterUndo = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertEquals(0f, afterUndo.cornerPin.tlDx, 0.001f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun cornerPinAnd3DPerspectiveRenderCleanlyInExportBitmapForPhotoAndText() {
+        runBlocking {
+            val sourceFile = File(context.cacheDir, "perspective_photo_src.png")
+            val srcBmp = android.graphics.Bitmap.createBitmap(120, 120, android.graphics.Bitmap.Config.ARGB_8888)
+            srcBmp.eraseColor(Color.BLUE)
+            FileOutputStream(sourceFile).use { out ->
+                srcBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            }
+            srcBmp.recycle()
+
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+            val mediaManager = MediaStorageManager(context)
+
+            val doc = ProjectDocument(
+                canvas = CanvasDimensions.SQUARE_1_1,
+                background = BackgroundConfig(checkerboardPreviewEnabled = false),
+                layers = listOf(
+                    ImageLayer(
+                        uriString = sourceFile.absolutePath,
+                        originalWidth = 120,
+                        originalHeight = 120,
+                        cornerPin = CornerPinOffsets(tlDx = 0.12f, brDy = -0.10f),
+                        transform3D = Layer3DTransform(rotationYDeg = 22f, skewXDeg = 8f)
+                    ),
+                    TextLayer(
+                        text = "3D TEXT",
+                        fontId = repo.selectedFontId.value,
+                        fontSizeSp = 44f,
+                        colorArgb = 0xFFFFEB3BL,
+                        cornerPin = CornerPinOffsets(trDy = 0.1f, blDx = -0.08f),
+                        transform3D = Layer3DTransform(rotationXDeg = 18f, positionZ = 40f, skewYDeg = -6f)
+                    )
+                )
+            )
+
+            val m = LayerTransformMatrix.buildBitmapDrawMatrix(
+                bitmapWidth = 120,
+                bitmapHeight = 120,
+                boxW = 120f,
+                boxH = 120f,
+                transform3D = Layer3DTransform(rotationYDeg = 25f, skewXDeg = 10f),
+                cornerPin = CornerPinOffsets(tlDx = 0.1f)
+            )
+            assertFalse("3D + Corner Pin matrix must not be identity", m.isIdentity)
+
+            val rendered = mediaManager.renderProjectToBitmap(doc, renderEngine, 240, 240)
+            var visiblePixels = 0
+            for (y in 20 until 220) {
+                for (x in 20 until 220) {
+                    if (Color.alpha(rendered.getPixel(x, y)) > 150) visiblePixels++
+                }
+            }
+            rendered.recycle()
+            sourceFile.delete()
+            assertTrue("Perspective/3D photo and text must render visible non-blank pixels", visiblePixels > 150)
+        }
+    }
+
+    @Test
+    fun canvasPresetsProjectHistoryAscOrderBatchDeleteAndInEditorSwitchWorkCleanly() {
+        runBlocking {
+            val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+            vm.createNewProject()
+
+            vm.selectCanvasPreset(CanvasDimensions.LANDSCAPE_16_9)
+            assertEquals("16:9", vm.document.value.canvas.label)
+            assertEquals(1920, vm.document.value.canvas.exportWidth)
+            assertEquals(1080, vm.document.value.canvas.exportHeight)
+
+            vm.selectCanvasPreset(CanvasDimensions.PORTRAIT_9_16)
+            assertEquals("9:16", vm.document.value.canvas.label)
+            assertEquals(1080, vm.document.value.canvas.exportWidth)
+            assertEquals(1920, vm.document.value.canvas.exportHeight)
+
+            val db = ProjectDatabase.getInstance(context)
+            val dao = db.projectDao()
+            val repo = ProjectRepository(context, dao)
+
+            val existing = dao.getAllProjectsAsc().first().map { it.id }.toSet()
+            if (existing.isNotEmpty()) repo.deleteProjects(existing)
+
+            val doc1 = ProjectDocument(id = "proj_oldest", title = "First Old", canvas = CanvasDimensions.SQUARE_1_1)
+            val doc2 = ProjectDocument(id = "proj_middle", title = "Second Mid", canvas = CanvasDimensions.LANDSCAPE_16_9)
+            val doc3 = ProjectDocument(id = "proj_newest", title = "Third New", canvas = CanvasDimensions.PORTRAIT_9_16)
+
+            repo.saveDocument(doc1, thumbnailPath = null, createdAtMillis = 1000L)
+            repo.saveDocument(doc2, thumbnailPath = null, createdAtMillis = 2000L)
+            repo.saveDocument(doc3, thumbnailPath = null, createdAtMillis = 3000L)
+
+            val orderedAsc = dao.getAllProjectsAsc().first()
+            assertEquals(listOf("proj_oldest", "proj_middle", "proj_newest"), orderedAsc.map { it.id })
+
+            assertTrue(vm.openProjectFromHistory("proj_oldest"))
+            assertEquals("proj_oldest", vm.document.value.id)
+            vm.addTextLayer("AutoSaved Text")
+
+            val switched = vm.switchProjectInEditor("proj_middle")
+            assertTrue(switched)
+            assertEquals("proj_middle", vm.document.value.id)
+            val reloadedOld = repo.loadDocument("proj_oldest")
+            assertNotNull(reloadedOld)
+            assertEquals(1, reloadedOld!!.layers.size)
+            assertEquals("AutoSaved Text", (reloadedOld.layers.first() as TextLayer).text)
+
+            repo.deleteProjects(setOf("proj_oldest", "proj_newest"))
+            val remaining = dao.getAllProjectsAsc().first()
+            assertEquals(listOf("proj_middle"), remaining.map { it.id })
+            repo.deleteProjects(setOf("proj_middle"))
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun cornerPinAnd3DRenderCleanlyForCollapsedGroupLayers() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+            val mediaManager = MediaStorageManager(context)
+
+            val collapsedGroup = GroupLayer(
+                name = "Warped Group",
+                isExpanded = false,
+                children = listOf(
+                    TextLayer(
+                        text = "GROUP",
+                        fontId = repo.selectedFontId.value,
+                        fontSizeSp = 40f,
+                        colorArgb = 0xFFFFEB3BL,
+                        scale = 0.8f
+                    )
+                ),
+                cornerPin = CornerPinOffsets(tlDy = 0.08f, brDx = -0.1f),
+                transform3D = Layer3DTransform(rotationYDeg = -20f, positionZ = 35f)
+            )
+
+            val doc = ProjectDocument(
+                canvas = CanvasDimensions.SQUARE_1_1,
+                background = BackgroundConfig(checkerboardPreviewEnabled = false),
+                layers = listOf(collapsedGroup)
+            )
+            val rendered = mediaManager.renderProjectToBitmap(doc, renderEngine, 240, 240)
+            var opaquePixels = 0
+            for (y in 10 until 230) {
+                for (x in 10 until 230) {
+                    if (Color.alpha(rendered.getPixel(x, y)) > 120) opaquePixels++
+                }
+            }
+            rendered.recycle()
+            assertTrue(
+                "Collapsed Group layer with Corner Pin & 3D must render visible output pixels ($opaquePixels)",
+                opaquePixels > 120
+            )
+        }
+    }
+
+    @Test
+    fun layerTransformMatrixMapsQuadPointsPathAndBoundingBoxAccurately() {
+        val boxW = 200f
+        val boxH = 100f
+        val cornerPin = CornerPinOffsets(tlDx = 0.15f, tlDy = 0.2f, brDx = -0.1f, brDy = -0.15f)
+        val transform3D = Layer3DTransform(rotationYDeg = 15f, skewXDeg = 10f)
+
+        val quad = LayerTransformMatrix.mapQuadForRect(
+            left = 20f,
+            top = 10f,
+            right = 180f,
+            bottom = 90f,
+            boxW = boxW,
+            boxH = boxH,
+            transform3D = transform3D,
+            cornerPin = cornerPin
+        )
+        assertEquals(8, quad.size)
+        // Top-left and bottom-right points must shift significantly away from unwarped (20,10) / (180,90)
+        assertTrue(kotlin.math.abs(quad[0] - 20f) > 5f || kotlin.math.abs(quad[1] - 10f) > 5f)
+        assertTrue(kotlin.math.abs(quad[4] - 180f) > 5f || kotlin.math.abs(quad[5] - 90f) > 5f)
+
+        val mappedPts = LayerTransformMatrix.mapPoints(
+            boxW = boxW,
+            boxH = boxH,
+            transform3D = transform3D,
+            cornerPin = cornerPin,
+            pts = floatArrayOf(100f, 50f, 20f, 10f)
+        )
+        assertEquals(quad[0], mappedPts[2], 0.01f)
+        assertEquals(quad[1], mappedPts[3], 0.01f)
+
+        val srcPath = android.graphics.Path().apply {
+            addRect(20f, 10f, 180f, 90f, android.graphics.Path.Direction.CW)
+        }
+        val mappedPath = LayerTransformMatrix.mapPath(
+            source = srcPath,
+            boxW = boxW,
+            boxH = boxH,
+            transform3D = transform3D,
+            cornerPin = cornerPin
+        )
+        val pathBounds = android.graphics.RectF()
+        mappedPath.computeBounds(pathBounds, true)
+        assertFalse(pathBounds.isEmpty)
+
+        val padding = 20f
+        val bbox = LayerTransformMatrix.computeQuadBoundingBox(quad, paddingPx = padding)
+        for (i in 0 until 4) {
+            val px = quad[i * 2]
+            val py = quad[i * 2 + 1]
+            assertTrue("Bounding box must enclose corner $i x", px >= bbox.minX + padding - 0.01f && px <= bbox.maxX - padding + 0.01f)
+            assertTrue("Bounding box must enclose corner $i y", py >= bbox.minY + padding - 0.01f && py <= bbox.maxY - padding + 0.01f)
+        }
+    }
+
+    @Test
+    fun dismissAllOverlaysAndSelectionCommitsDraftTextAndPreservesEdits() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+
+        // Start a new text draft and type non-blank text, then dismiss globally
+        vm.startNewTextDraft()
+        vm.updateDraftText("Saved Global Dismiss")
+        assertEquals(ToolDrawerTab.TEXT, vm.activeToolDrawer.value)
+
+        vm.dismissAllOverlaysAndSelection()
+        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
+        assertEquals(null, vm.document.value.selectedLayerId)
+        assertEquals(1, vm.document.value.layers.size)
+        val createdText = vm.document.value.layers.first() as TextLayer
+        assertEquals("Saved Global Dismiss", createdText.text)
+
+        // Select layer, edit 3D + CornerPin, then dismiss globally -> edits stay & mode closes
+        vm.selectLayer(createdText.id)
+        vm.openToolDrawer(ToolDrawerTab.THREE_D)
+        vm.updateSelectedLayer3DTransient { it.copy(rotationXDeg = 28f) }
+        vm.openToolDrawer(ToolDrawerTab.CORNER_PIN)
+        vm.updateSelectedLayerCornerPinTransient(createdText.id, cornerIndex = 0, deltaDxRatio = 0.12f, deltaDyRatio = 0.08f)
+
+        vm.dismissAllOverlaysAndSelection()
+        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
+        assertEquals(null, vm.document.value.selectedLayerId)
+        val persisted = StudioViewModel.findLayerRecursive(vm.document.value.layers, createdText.id) as TextLayer
+        assertEquals(28f, persisted.transform3D.rotationXDeg, 0.001f)
+        assertEquals(0.12f, persisted.cornerPin.tlDx, 0.001f)
+        assertEquals(0.08f, persisted.cornerPin.tlDy, 0.001f)
+    }
+
+    private fun buildMinimalOtfBytes(): ByteArray {
+        val tags = listOf("CFF ", "head", "maxp", "cmap")
+        val numTables = tags.size
+        val headerSize = 12 + numTables * 16
+        val tableBodySize = numTables * 16
+        val buf = ByteBuffer.allocate(headerSize + tableBodySize).order(ByteOrder.BIG_ENDIAN)
+        buf.put("OTTO".toByteArray(Charsets.US_ASCII))
+        buf.putShort(numTables.toShort())
+        buf.putShort(16)
+        buf.putShort(0)
+        buf.putShort(0)
+
+        var offset = headerSize
+        for (tag in tags) {
+            buf.put(tag.toByteArray(Charsets.US_ASCII))
+            buf.putInt(0)
+            buf.putInt(offset)
+            buf.putInt(16)
+            offset += 16
+        }
+        val maxpIdx = tags.indexOf("maxp")
+        val maxpOff = headerSize + maxpIdx * 16
+        buf.putInt(maxpOff, 0x00005000)
+        buf.putShort(maxpOff + 4, 24)
+        return buf.array()
+    }
+
+    private fun buildMinimalSfnt(tags: List<String>): ByteArray {
+        val numTables = tags.size
+        val headerSize = 12 + numTables * 16
+        val tableBodySize = numTables * 16
+        val buf = ByteBuffer.allocate(headerSize + tableBodySize).order(ByteOrder.BIG_ENDIAN)
+        buf.putInt(0x00010000)
+        buf.putShort(numTables.toShort())
+        buf.putShort(16)
+        buf.putShort(0)
+        buf.putShort(0)
+
+        var offset = headerSize
+        for (tag in tags) {
+            val tagBytes = tag.padEnd(4, ' ').substring(0, 4).toByteArray(Charsets.US_ASCII)
+            buf.put(tagBytes)
+            buf.putInt(0)
+            buf.putInt(offset)
+            buf.putInt(16)
+            offset += 16
+        }
+        val maxpIdx = tags.indexOf("maxp")
+        if (maxpIdx >= 0) {
+            val maxpOff = headerSize + maxpIdx * 16
+            buf.putInt(maxpOff, 0x00010000)
+            buf.putShort(maxpOff + 4, 42)
+        }
+        return buf.array()
+    }
+
+    @Test
+    fun textWidthReflowHandleChangesWrapWidthWithoutStretchingWhenStretchLocked() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        val id = vm.addTextLayer("Responsive Wrapping Paragraph")!!
+
+        assertTrue(vm.transformLocks.value.stretchLocked)
+        val initial = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
+        val initialWrap = initial.wrapWidthNorm
+
+        // Drag Right handle inward by -40px on a 200px box in a 400px canvas
+        vm.beginTransformTransaction()
+        vm.updateSelectedTextWrapWidthTransient(
+            layerId = id,
+            signX = 1f,
+            screenLocalDeltaX = -40f,
+            boxWpx = 200f,
+            canvasWpx = 400f,
+            canvasHpx = 400f
+        )
+        vm.endTransformTransaction()
+
+        val updated = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
+        assertEquals("stretchX must remain unstretched", 1f, updated.stretchX, 0.0001f)
+        assertNotNull("wrapWidthNorm must be set on horizontal handle drag ($initialWrap -> ${updated.wrapWidthNorm})", updated.wrapWidthNorm)
+        assertEquals(0.40f, updated.wrapWidthNorm!!, 0.001f)
+        assertTrue("Anchoring opposite edge shifts center leftward", updated.offsetXNorm < initial.offsetXNorm)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun puppetPinMeshWarpUniversalLiveCropAndFilterEffectsRenderInExport() {
+        runBlocking {
+            val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+            vm.createNewProject()
+            vm.setShowLayersDrawer(true)
+            vm.setZoomMode(true)
+
+            val textId = vm.addTextLayer("WARP")!!
+            // Dismissing overlays keeps Zoom Mode and Layers Drawer sticky
+            vm.dismissAllOverlaysAndSelection()
+            assertTrue(vm.showLayersDrawer.value)
+            assertTrue(vm.isZoomMode.value)
+
+            // Re-select and apply Filter styles (Blend, Glow synced to TextLayer, Opacity, Fill Color)
+            vm.selectLayer(textId)
+            vm.setSelectedLayerBlendMode(LayerBlendMode.SCREEN)
+            vm.updateSelectedLayerEffectStyle({
+                it.copy(
+                    strokeWidth = 6f,
+                    strokeColorArgb = 0xFF000000L,
+                    glowEnabled = true,
+                    glowColorArgb = 0xFFFDFF57L,
+                    glowSpread = 26f,
+                    glowSize = 20f
+                )
+            }, transient = false)
+            vm.setSelectedLayerOpacity(0.85f)
+            vm.setSelectedLayerFillColor(0xFF00E5FFL)
+
+            // Apply Universal Live Crop on TextLayer
+            vm.updateSelectedLayerCrop { ImageCropRect(left = 0.05f, top = 0.05f, right = 0.95f, bottom = 0.95f) }
+
+            // Add Puppet Pin & drag it
+            vm.openToolDrawer(ToolDrawerTab.CORNER_PIN)
+            vm.toggleCornerPinAddPointMode()
+            assertTrue(vm.isCornerPinAddPointMode.value)
+            vm.addPuppetPinToLayer(textId, 0.5f, 0.5f)
+            var t = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+            assertEquals(1, t.cornerPin.puppetPins.size)
+            val pinId = t.cornerPin.puppetPins.first().id
+            vm.updatePuppetPinDragTransient(textId, pinId, 0.15f, -0.10f)
+            vm.endTransformTransaction()
+            vm.confirmCornerPin()
+
+            t = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+            assertFalse(vm.isCornerPinAddPointMode.value)
+            assertEquals(LayerBlendMode.SCREEN, t.blendMode)
+            assertEquals(6f, t.strokeWidth, 0.01f)
+            assertTrue(t.glowEnabled)
+            assertEquals(0xFFFDFF57L, t.glowColorArgb)
+            assertEquals(26f, t.glowSpread, 0.01f)
+            assertEquals(20f, t.glowSize, 0.01f)
+            assertEquals(0xFF00E5FFL, t.fillStyle.fillColorArgb)
+            assertEquals(0.05f, t.liveCrop.left, 0.001f)
+            assertEquals(0.15f, t.cornerPin.puppetPins.first().dx, 0.001f)
+
+            // Verify export renders visibly without errors
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+            val mediaManager = MediaStorageManager(context)
+            val bmp = mediaManager.renderProjectToBitmap(vm.document.value, renderEngine, 240, 240)
+            var nonEmpty = 0
+            for (y in 20 until 220) {
+                for (x in 20 until 220) {
+                    if (Color.alpha(bmp.getPixel(x, y)) > 20) nonEmpty++
+                }
+            }
+            bmp.recycle()
+            assertTrue("Filter + Puppet Warp + Universal LiveCrop export must produce visible pixels", nonEmpty > 40)
+
+            vm.clearPuppetPins(textId)
+            val cleared = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+            assertEquals(0, cleared.cornerPin.puppetPins.size)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun tightOpaqueBoundsMatchTransparentPngContentAfterCrop() {
+        val bmp = android.graphics.Bitmap.createBitmap(100, 100, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        // Opaque content only in center 20..80 X and 30..70 Y
+        val paint = android.graphics.Paint().apply { color = Color.CYAN }
+        canvas.drawRect(20f, 30f, 80f, 70f, paint)
+
+        val uncropped = com.example.data.LayerEffectsHelper.computeTightOpaqueBoundsNorm(
+            bmp = bmp,
+            cropNorm = ImageCropRect(),
+            cropShape = ImageCropShape.RECTANGLE
+        )
+        assertTrue(uncropped.left in 0.17f..0.22f)
+        assertTrue(uncropped.top in 0.27f..0.32f)
+        assertTrue(uncropped.right in 0.78f..0.83f)
+        assertTrue(uncropped.bottom in 0.68f..0.73f)
+
+        val cropped = com.example.data.LayerEffectsHelper.computeTightOpaqueBoundsNorm(
+            bmp = bmp,
+            cropNorm = ImageCropRect(left = 0.25f, top = 0.2f, right = 0.7f, bottom = 0.8f),
+            cropShape = ImageCropShape.RECTANGLE
+        )
+        assertTrue(cropped.left <= 0.02f)
+        assertTrue(cropped.right >= 0.98f)
+        assertTrue(cropped.top in 0.13f..0.20f)
+        assertTrue(cropped.bottom in 0.78f..0.86f)
+        bmp.recycle()
+    }
+
+    @Test
+    fun autoSavePersistsEditsToRoomDatabaseWithoutManualSave() {
+        runBlocking {
+            val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+            vm.createNewProject()
+            val projectId = vm.document.value.id
+            val addedId = vm.addTextLayer("Auto Saved Layer")!!
+            vm.flushAutoSave()
+            kotlinx.coroutines.delay(150L)
+
+            val db = ProjectDatabase.getInstance(context)
+            val repo = ProjectRepository(context, db.projectDao())
+            val persisted = repo.loadDocument(projectId)
+            assertNotNull("Auto-saved project must be persisted to Room immediately", persisted)
+            val persistedLayer = persisted!!.layers.firstOrNull { it.id == addedId } as? TextLayer
+            assertNotNull("Added text layer must exist in auto-saved document", persistedLayer)
+            assertEquals("Auto Saved Layer", persistedLayer!!.text)
+        }
+    }
+}

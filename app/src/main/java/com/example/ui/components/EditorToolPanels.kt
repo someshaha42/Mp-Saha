@@ -1275,7 +1275,7 @@ fun TextToolPanel(
             ) {
                 Icon(Icons.Rounded.FontDownload, contentDescription = "Font", modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(activeFont?.displayName?.take(10) ?: "Font", maxLines = 1)
+                Text("Font", maxLines = 1)
             }
 
             FilterChip(

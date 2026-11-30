@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -203,19 +204,8 @@ fun FontBrowserToolPanel(
     onImportArchiveClick: () -> Unit,
     onOpenFullFontLibrary: () -> Unit
 ) {
-    val activeStyle = selectedTextLayer ?: draftStyle
     val activeFontId = selectedTextLayer?.fontId ?: selectedFontId
-    val activeFont = fonts.firstOrNull { it.id == activeFontId }
-    var searchQuery by remember { mutableStateOf("") }
     val previewColor = MaterialTheme.colorScheme.onSurface
-
-    val filteredFonts = remember(fontsRecentToOld, searchQuery) {
-        if (searchQuery.isBlank()) fontsRecentToOld
-        else fontsRecentToOld.filter {
-            it.displayName.contains(searchQuery, ignoreCase = true) ||
-                it.fileName.contains(searchQuery, ignoreCase = true)
-        }
-    }
 
     Column(
         modifier = Modifier
@@ -223,154 +213,68 @@ fun FontBrowserToolPanel(
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Active font summary + Total Fonts + Import actions
+        // Header + Single top-right Import button (handles ZIP/RAR/7Z/TTF/OTF/TTC/WOFF automatically)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Selected: ${activeFont?.displayName ?: "Roboto"}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = StudioAzure,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Total Fonts: ${fonts.size}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = "Fonts (${fonts.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalButton(
-                    onClick = onImportFontsClick,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.testTag("editor_font_import_button")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Import Font", modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Import", maxLines = 1)
-                }
-                IconButton(
-                    onClick = onImportArchiveClick,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("editor_font_import_zip_button")
-                ) {
-                    Icon(Icons.Rounded.Archive, contentDescription = "Import ZIP", tint = StudioPurple, modifier = Modifier.size(18.dp))
-                }
-                IconButton(
-                    onClick = onOpenFullFontLibrary,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("editor_font_library_expand_button")
-                ) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = "Full Font Library", modifier = Modifier.size(18.dp))
-                }
+            FilledTonalButton(
+                onClick = onImportFontsClick,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.testTag("editor_font_import_button")
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = "Import Font", modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Import", maxLines = 1)
             }
         }
 
-        // Quick Search Box
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Search ${fonts.size} fonts...") },
-            singleLine = true,
-            shape = RoundedCornerShape(10.dp),
+        // Vertical font list: shows real font name + specimen preview of how the font looks (no canvas text preview)
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("editor_font_search_input")
-        )
-
-        // Text Size (- / Slider / +) inside Font Tool Panel
-        if (activeStyle != null && onUpdateTextSize != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "Size",
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.width(34.dp)
-                )
-                IconButton(
-                    onClick = {
-                        onUpdateTextSize((activeStyle.fontSizeSp - 4f).coerceIn(8f, 400f))
-                        onUpdateTextSizeFinished()
-                    },
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag("text_size_decrease")
-                ) {
-                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease Size", modifier = Modifier.size(18.dp))
-                }
-                Slider(
-                    value = activeStyle.fontSizeSp.coerceIn(8f, 400f),
-                    onValueChange = onUpdateTextSize,
-                    onValueChangeFinished = onUpdateTextSizeFinished,
-                    valueRange = 8f..400f,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("text_size_slider")
-                )
-                IconButton(
-                    onClick = {
-                        onUpdateTextSize((activeStyle.fontSizeSp + 4f).coerceIn(8f, 400f))
-                        onUpdateTextSizeFinished()
-                    },
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag("text_size_increase")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Increase Size", modifier = Modifier.size(18.dp))
-                }
-                Text(
-                    text = "${activeStyle.fontSizeSp.roundToInt()}sp",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        // Horizontal quick-pick cards showing real font glyphs & display names right above keyboard/bar
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .height(180.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
             items(
-                items = filteredFonts,
+                items = fontsRecentToOld,
                 key = { it.id },
-                contentType = { "font_chip" }
+                contentType = { "font_row" }
             ) { font ->
                 val isSelected = font.id == activeFontId
-                val selectedText = selectedTextLayer?.text?.trim().orEmpty()
-                val samplePreview = when {
-                    selectedText.isNotEmpty() -> selectedText.take(14)
-                    font.classification == FontClassification.COLOR_EMOJI -> "😀🚀🌈"
-                    else -> "Abc 123"
+                val samplePreview = remember(font.id) {
+                    when (font.classification) {
+                        FontClassification.COLOR_EMOJI -> "😀 🥰 🚀 🌈 🎨 ✨"
+                        FontClassification.MIXED_TEXT_COLOR_EMOJI -> "Aa Bb 123 😀 🚀 🎨"
+                        FontClassification.SYMBOL_UNICODE -> "★ ✦ ◆ ♛ ♫ ☀ Aa 123"
+                        else -> "Aa Bb Cc 123"
+                    }
                 }
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = if (isSelected) StudioAzure.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
-                        .width(126.dp)
+                        .fillMaxWidth()
                         .border(
                             width = if (isSelected) 2.dp else 1.dp,
                             color = if (isSelected) StudioAzure else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
                             shape = RoundedCornerShape(12.dp)
                         )
                         .clickable { onSelectFont(font.id) }
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                         .testTag("editor_font_item_${font.fileName}")
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -378,9 +282,9 @@ fun FontBrowserToolPanel(
                         ) {
                             Text(
                                 text = font.displayName,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isSelected) StudioAzure else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isSelected) StudioAzure else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -390,7 +294,7 @@ fun FontBrowserToolPanel(
                                     Icons.Rounded.CheckCircle,
                                     contentDescription = "Selected",
                                     tint = StudioAzure,
-                                    modifier = Modifier.size(13.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -400,7 +304,7 @@ fun FontBrowserToolPanel(
                             text = samplePreview,
                             renderEngine = renderEngine,
                             color = previewColor,
-                            fontSize = 17.sp,
+                            fontSize = 20.sp,
                             maxLines = 1
                         )
                     }

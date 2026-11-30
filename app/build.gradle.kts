@@ -16,7 +16,7 @@ android {
   val sdkRootPath = System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME")
   val hasNativeNdkToolchain = sdkRootPath != null &&
     file("$sdkRootPath/ndk").let { it.exists() && (it.listFiles()?.isNotEmpty() == true) } &&
-    file("$sdkRootPath/cmake").let { it.exists() && (it.listFiles()?.isNotEmpty() == true) }
+    file("$sdkRootPath/cmake/3.22.1").exists()
 
   defaultConfig {
     applicationId = "com.aistudio.pixelforge.mrxkqp"

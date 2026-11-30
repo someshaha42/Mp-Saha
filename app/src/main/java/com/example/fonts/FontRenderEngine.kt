@@ -102,25 +102,6 @@ class FontRenderEngine(private val context: Context) {
         override fun sizeOf(key: GlyphCacheKey, value: CachedGlyph): Int = value.byteCount
     }
 
-    private data class TightInkCacheKey(
-        val text: String,
-        val fontId: String,
-        val fontSizeQuarterPx: Int,
-        val isBold: Boolean,
-        val isItalic: Boolean,
-        val isUnderline: Boolean,
-        val isStrikethrough: Boolean,
-        val letterSpacing: Float,
-        val wordSpacing: Float,
-        val lineSpacingMultiplier: Float,
-        val alignOrdinal: Int,
-        val layoutWidth: Int,
-        val emojiSourceModeOrdinal: Int,
-        val appEmojiFontId: String?
-    )
-
-    private val tightInkCache = object : LruCache<TightInkCacheKey, TightInkBounds>(192) {}
-
     @Volatile private var cacheHits = 0L
     @Volatile private var cacheMisses = 0L
     @Volatile private var lastRasterMs = 0.0
@@ -182,7 +163,6 @@ class FontRenderEngine(private val context: Context) {
         typefaceLru.remove(fontId)
         metadataIndex.remove(fontId)
         loadLocks.remove(fontId)
-        tightInkCache.evictAll()
         glyphCache.snapshot().keys.filter { it.fontId == fontId }.forEach { glyphCache.remove(it) }
     }
 
@@ -214,15 +194,15 @@ class FontRenderEngine(private val context: Context) {
             this.typeface = baseTypeface
             this.isFakeBoldText = layer.isBold
             this.textSkewX = if (layer.isItalic) -0.22f else 0f
-            this.isUnderlineText = layer.isUnderline
-            this.isStrikeThruText = layer.isStrikethrough
             this.textSize = effectiveFontSizePx.coerceAtLeast(8f)
             this.letterSpacing = layer.letterSpacing
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                 this.wordSpacing = layer.wordSpacing
             }
-            // Keep vector outlines geometrically pure across all zoom/renderScale factors
-            this.hinting = Paint.HINTING_OFF
+            if (effectiveFontSizePx > 96f) {
+                // Disable pixel-grid hinting at large sizes so vector outlines stay geometrically pure
+                this.hinting = Paint.HINTING_OFF
+            }
             if (!isPureColorEmojiFont) {
                 val colorInt = layer.colorArgb.toInt()
                 this.color = colorInt
@@ -233,383 +213,6 @@ class FontRenderEngine(private val context: Context) {
                 this.alpha = layerAlpha
             }
         }
-    }
-
-    private data class TightInkBounds(
-        val left: Float,
-        val top: Float,
-        val right: Float,
-        val bottom: Float,
-        val lineRects: List<RectF> = emptyList()
-    ) {
-        val width: Float get() = (right - left).coerceAtLeast(4f)
-        val height: Float get() = (bottom - top).coerceAtLeast(4f)
-        val centerX: Float get() = (left + right) * 0.5f
-        val centerY: Float get() = (top + bottom) * 0.5f
-    }
-
-    private data class CombinedTextBounds(
-        val left: Float,
-        val top: Float,
-        val right: Float,
-        val bottom: Float,
-        val bgLineRects: List<RectF> = emptyList()
-    ) {
-        val width: Float get() = (right - left).coerceAtLeast(4f)
-        val height: Float get() = (bottom - top).coerceAtLeast(4f)
-        val centerX: Float get() = (left + right) * 0.5f
-        val centerY: Float get() = (top + bottom) * 0.5f
-    }
-
-    private fun computeTightLayoutInkBounds(
-        layer: TextLayer,
-        layout: StaticLayout,
-        paint: TextPaint,
-        rawText: String,
-        effectiveFontSizePx: Float,
-        alignment: Layout.Alignment,
-        layoutWidth: Int,
-        emojiSourceMode: EmojiSourceMode,
-        appEmojiFontId: String?
-    ): TightInkBounds {
-        val cacheKey = TightInkCacheKey(
-            text = rawText,
-            fontId = layer.fontId,
-            fontSizeQuarterPx = (effectiveFontSizePx * 4f).roundToInt(),
-            isBold = layer.isBold,
-            isItalic = layer.isItalic,
-            isUnderline = layer.isUnderline,
-            isStrikethrough = layer.isStrikethrough,
-            letterSpacing = layer.letterSpacing,
-            wordSpacing = layer.wordSpacing,
-            lineSpacingMultiplier = layer.lineSpacingMultiplier,
-            alignOrdinal = alignment.ordinal,
-            layoutWidth = layoutWidth,
-            emojiSourceModeOrdinal = emojiSourceMode.ordinal,
-            appEmojiFontId = appEmojiFontId
-        )
-        tightInkCache.get(cacheKey)?.let { return it }
-
-        val lineCount = layout.lineCount.coerceAtLeast(1)
-        val trailingGap = if (layer.letterSpacing > 0f) layer.letterSpacing * effectiveFontSizePx else 0f
-        var minLeft = Float.POSITIVE_INFINITY
-        var maxRight = Float.NEGATIVE_INFINITY
-        var firstNonEmptyLine: Int? = null
-        var lastNonEmptyLine: Int? = null
-
-        var approxMinX = Float.POSITIVE_INFINITY
-        var approxMaxX = Float.NEGATIVE_INFINITY
-        for (i in 0 until layout.lineCount) {
-            val start = layout.getLineStart(i).coerceIn(0, rawText.length)
-            val visEnd = layout.getLineVisibleEnd(i).coerceIn(start, rawText.length)
-            if (visEnd > start) {
-                val lLeft = layout.getLineLeft(i)
-                val lMax = layout.getLineMax(i)
-                val lRight = (lLeft + lMax - trailingGap).coerceAtLeast(lLeft + 2f)
-                if (lLeft < minLeft) minLeft = lLeft
-                if (lRight > maxRight) maxRight = lRight
-                if (lLeft < approxMinX) approxMinX = lLeft
-                if (lRight > approxMaxX) approxMaxX = maxOf(lRight, layout.getLineRight(i))
-                if (firstNonEmptyLine == null) firstNonEmptyLine = i
-                lastNonEmptyLine = i
-            }
-        }
-
-        if (!minLeft.isFinite() || !maxRight.isFinite()) {
-            val fallbackW = (0 until layout.lineCount).maxOfOrNull { layout.getLineWidth(it) } ?: 20f
-            minLeft = 0f
-            maxRight = fallbackW.coerceAtLeast(4f)
-            approxMinX = minLeft
-            approxMaxX = maxRight
-        }
-
-        val fm = paint.fontMetrics
-        val topIdx = (firstNonEmptyLine ?: 0).coerceIn(0, lineCount - 1)
-        val botIdx = (lastNonEmptyLine ?: (lineCount - 1)).coerceIn(topIdx, lineCount - 1)
-        val fallbackTop = layout.getLineBaseline(topIdx) + fm.ascent
-        val fallbackBottom = (layout.getLineBaseline(botIdx) + fm.descent).coerceAtLeast(fallbackTop + 4f)
-
-        val measuredInk = if (rawText.isNotBlank()) {
-            runCatching {
-                val probeMargin = (effectiveFontSizePx * 0.55f).coerceIn(16f, 180f)
-                val worldLeft = approxMinX - probeMargin
-                val worldTop = minOf(fallbackTop, 0f) - probeMargin
-                val worldRight = approxMaxX + probeMargin
-                val worldBottom = maxOf(fallbackBottom, layout.height.toFloat()) + probeMargin
-                val worldW = (worldRight - worldLeft).coerceAtLeast(16f)
-                val worldH = (worldBottom - worldTop).coerceAtLeast(16f)
-                val maxProbeDim = 640f
-                val probeScale = minOf(1f, maxProbeDim / maxOf(worldW, worldH)).coerceAtLeast(0.15f)
-                val bmpW = (worldW * probeScale).roundToInt().coerceIn(8, 640)
-                val bmpH = (worldH * probeScale).roundToInt().coerceIn(8, 640)
-
-                val probePaint = TextPaint(paint).apply {
-                    alpha = 255
-                    if (android.graphics.Color.alpha(color) == 0) {
-                        color = android.graphics.Color.WHITE
-                    }
-                    clearShadowLayer()
-                }
-                val probeStyled = buildStyledSpannable(
-                    text = rawText,
-                    layerFontId = layer.fontId,
-                    layerAlpha = 255,
-                    emojiSourceMode = emojiSourceMode,
-                    appEmojiFontId = appEmojiFontId,
-                    forStrokePass = false
-                )
-                val probeLayout = StaticLayout.Builder
-                    .obtain(probeStyled, 0, probeStyled.length, probePaint, layoutWidth)
-                    .setAlignment(alignment)
-                    .setLineSpacing(0f, layer.lineSpacingMultiplier)
-                    .setIncludePad(false)
-                    .build()
-
-                val probeBmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
-                try {
-                    val pc = Canvas(probeBmp)
-                    pc.scale(probeScale, probeScale)
-                    pc.translate(-worldLeft, -worldTop)
-                    probeLayout.draw(pc)
-
-                    val pixels = IntArray(bmpW * bmpH)
-                    probeBmp.getPixels(pixels, 0, bmpW, 0, 0, bmpW, bmpH)
-                    var minPxX = bmpW
-                    var minPxY = bmpH
-                    var maxPxX = -1
-                    var maxPxY = -1
-                    for (py in 0 until bmpH) {
-                        val rowOffset = py * bmpW
-                        for (px in 0 until bmpW) {
-                            val a = (pixels[rowOffset + px] ushr 24) and 0xFF
-                            if (a > 10) {
-                                if (px < minPxX) minPxX = px
-                                if (px > maxPxX) maxPxX = px
-                                if (py < minPxY) minPxY = py
-                                if (py > maxPxY) maxPxY = py
-                            }
-                        }
-                    }
-                    if (maxPxX >= minPxX && maxPxY >= minPxY) {
-                        val tightL = worldLeft + minPxX / probeScale
-                        val tightT = worldTop + minPxY / probeScale
-                        val tightR = (worldLeft + (maxPxX + 1) / probeScale).coerceAtLeast(tightL + 2f)
-                        val tightB = (worldTop + (maxPxY + 1) / probeScale).coerceAtLeast(tightT + 2f)
-
-                        val perLineRects = mutableListOf<RectF>()
-                        if (probeLayout.lineCount <= 1) {
-                            perLineRects.add(RectF(tightL, tightT, tightR, tightB))
-                        } else {
-                            val totalLines = probeLayout.lineCount
-                            for (lineIdx in 0 until totalLines) {
-                                val lStart = probeLayout.getLineStart(lineIdx).coerceIn(0, rawText.length)
-                                val lEnd = probeLayout.getLineEnd(lineIdx).coerceIn(lStart, rawText.length)
-                                if (rawText.substring(lStart, lEnd).isBlank()) continue
-
-                                val bandWorldTop = if (lineIdx == 0) {
-                                    worldTop
-                                } else {
-                                    (probeLayout.getLineBottom(lineIdx - 1) + probeLayout.getLineTop(lineIdx)) * 0.5f
-                                }
-                                val bandWorldBottom = if (lineIdx == totalLines - 1) {
-                                    worldBottom
-                                } else {
-                                    (probeLayout.getLineBottom(lineIdx) + probeLayout.getLineTop(lineIdx + 1)) * 0.5f
-                                }
-                                val pyStart = ((bandWorldTop - worldTop) * probeScale).toInt().coerceIn(0, bmpH - 1)
-                                val pyEnd = ((bandWorldBottom - worldTop) * probeScale).roundToInt().coerceIn(pyStart, bmpH - 1)
-
-                                var lMinX = bmpW
-                                var lMaxX = -1
-                                var lMinY = bmpH
-                                var lMaxY = -1
-                                for (py in pyStart..pyEnd) {
-                                    val rowOff = py * bmpW
-                                    for (px in 0 until bmpW) {
-                                        val a = (pixels[rowOff + px] ushr 24) and 0xFF
-                                        if (a > 10) {
-                                            if (px < lMinX) lMinX = px
-                                            if (px > lMaxX) lMaxX = px
-                                            if (py < lMinY) lMinY = py
-                                            if (py > lMaxY) lMaxY = py
-                                        }
-                                    }
-                                }
-                                if (lMaxX >= lMinX && lMaxY >= lMinY) {
-                                    val rl = worldLeft + lMinX / probeScale
-                                    val rt = worldTop + lMinY / probeScale
-                                    val rr = (worldLeft + (lMaxX + 1) / probeScale).coerceAtLeast(rl + 2f)
-                                    val rb = (worldTop + (lMaxY + 1) / probeScale).coerceAtLeast(rt + 2f)
-                                    perLineRects.add(RectF(rl, rt, rr, rb))
-                                }
-                            }
-                            if (perLineRects.isEmpty()) {
-                                perLineRects.add(RectF(tightL, tightT, tightR, tightB))
-                            }
-                        }
-
-                        TightInkBounds(
-                            left = tightL,
-                            top = tightT,
-                            right = tightR,
-                            bottom = tightB,
-                            lineRects = perLineRects
-                        )
-                    } else null
-                } finally {
-                    if (!probeBmp.isRecycled) probeBmp.recycle()
-                }
-            }.getOrNull()
-        } else null
-
-        val result = measuredInk ?: TightInkBounds(
-            left = minLeft,
-            top = fallbackTop,
-            right = maxRight,
-            bottom = fallbackBottom,
-            lineRects = listOf(RectF(minLeft, fallbackTop, maxRight, fallbackBottom))
-        )
-        tightInkCache.put(cacheKey, result)
-        return result
-    }
-
-    private fun computeCombinedTextBounds(
-        layer: TextLayer,
-        ink: TightInkBounds,
-        effectiveFontSizePx: Float
-    ): CombinedTextBounds {
-        val scaleRatio = (effectiveFontSizePx / 36f).coerceAtLeast(0.25f)
-        var totalL = ink.left
-        var totalT = ink.top
-        var totalR = ink.right
-        var totalB = ink.bottom
-
-        if (layer.bgPillEnabled) {
-            val padX = effectiveFontSizePx * 0.25f
-            val padY = effectiveFontSizePx * 0.15f
-            totalL = minOf(totalL, ink.left - padX)
-            totalT = minOf(totalT, ink.top - padY)
-            totalR = maxOf(totalR, ink.right + padX)
-            totalB = maxOf(totalB, ink.bottom + padY)
-        }
-
-        if (layer.strokeWidth > 0f) {
-            val halfStroke = (layer.strokeWidth * scaleRatio * 0.5f).coerceAtMost(24f)
-            totalL = minOf(totalL, ink.left - halfStroke)
-            totalT = minOf(totalT, ink.top - halfStroke)
-            totalR = maxOf(totalR, ink.right + halfStroke)
-            totalB = maxOf(totalB, ink.bottom + halfStroke)
-        }
-
-        if (layer.glowEnabled && android.graphics.Color.alpha(layer.glowColorArgb.toInt()) > 0) {
-            val spreadRatio = layer.glowSpread.coerceIn(0f, 100f) / 100f
-            val glowSpreadHalf = spreadRatio * 11f * scaleRatio
-            val glowBlurRad = (layer.glowSize.coerceIn(0f, 100f) * 0.55f * scaleRatio + 2f * scaleRatio)
-                .coerceIn(1.5f, 110f)
-            val glowReach = glowSpreadHalf + glowBlurRad
-            totalL = minOf(totalL, ink.left - glowReach)
-            totalT = minOf(totalT, ink.top - glowReach)
-            totalR = maxOf(totalR, ink.right + glowReach)
-            totalB = maxOf(totalB, ink.bottom + glowReach)
-        }
-
-        val bgLineRects = mutableListOf<RectF>()
-        val accent = layer.accent
-        if (accent.isEnabled()) {
-            when (accent.mode) {
-                LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> {
-                    val halfOutline = accent.outlineWidth.coerceAtLeast(0f) * scaleRatio
-                    totalL = minOf(totalL, ink.left - halfOutline)
-                    totalT = minOf(totalT, ink.top - halfOutline)
-                    totalR = maxOf(totalR, ink.right + halfOutline)
-                    totalB = maxOf(totalB, ink.bottom + halfOutline)
-                }
-                LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> {
-                    val padL = accent.effectiveBgPaddingLeft * scaleRatio
-                    val padR = accent.effectiveBgPaddingRight * scaleRatio
-                    val padT = accent.effectiveBgPaddingTop * scaleRatio
-                    val padB = accent.effectiveBgPaddingBottom * scaleRatio
-                    val sourceLines = if (ink.lineRects.isNotEmpty()) {
-                        ink.lineRects
-                    } else {
-                        listOf(RectF(ink.left, ink.top, ink.right, ink.bottom))
-                    }
-                    for (r in sourceLines) {
-                        var rl = r.left - padL
-                        var rr = r.right + padR
-                        if (rr < rl + 2f) {
-                            val mx = (rl + rr) * 0.5f
-                            rl = mx - 1f
-                            rr = mx + 1f
-                        }
-                        var rt = r.top - padT
-                        var rb = r.bottom + padB
-                        if (rb < rt + 2f) {
-                            val my = (rt + rb) * 0.5f
-                            rt = my - 1f
-                            rb = my + 1f
-                        }
-                        bgLineRects.add(RectF(rl, rt, rr, rb))
-                    }
-                    for (idx in 0 until bgLineRects.size - 1) {
-                        val cur = bgLineRects[idx]
-                        val nxt = bgLineRects[idx + 1]
-                        val horizOverlap = cur.right > nxt.left && nxt.right > cur.left
-                        val gap = nxt.top - cur.bottom
-                        if (horizOverlap && gap > -1f && gap <= effectiveFontSizePx * 0.65f && padT >= -1f && padB >= -1f) {
-                            val midY = (cur.bottom + nxt.top) * 0.5f
-                            cur.bottom = maxOf(cur.bottom, midY + 1f)
-                            nxt.top = minOf(nxt.top, midY - 1f)
-                        }
-                        if (kotlin.math.abs(cur.left - nxt.left) < 3f * scaleRatio) {
-                            val minL = kotlin.math.min(cur.left, nxt.left)
-                            cur.left = minL
-                            nxt.left = minL
-                        }
-                        if (kotlin.math.abs(cur.right - nxt.right) < 3f * scaleRatio) {
-                            val maxR = kotlin.math.max(cur.right, nxt.right)
-                            cur.right = maxR
-                            nxt.right = maxR
-                        }
-                    }
-                    for (br in bgLineRects) {
-                        totalL = minOf(totalL, br.left)
-                        totalT = minOf(totalT, br.top)
-                        totalR = maxOf(totalR, br.right)
-                        totalB = maxOf(totalB, br.bottom)
-                    }
-                }
-                LayerAccentMode.SHADOW -> {
-                    val spreadPx = accent.shadowSpread.coerceAtLeast(0f) * scaleRatio
-                    val blurPx = accent.shadowBlur.coerceAtLeast(0f) * scaleRatio
-                    val distPx = accent.shadowDistance.coerceAtLeast(0f) * scaleRatio
-                    val dx = distPx * 0.55f
-                    val dy = distPx * 0.75f
-                    val reach = spreadPx + blurPx
-                    totalL = minOf(totalL, ink.left + dx - reach)
-                    totalT = minOf(totalT, ink.top + dy - reach)
-                    totalR = maxOf(totalR, ink.right + dx + reach)
-                    totalB = maxOf(totalB, ink.bottom + dy + reach)
-                }
-                LayerAccentMode.NONE -> Unit
-            }
-        }
-
-        val presetPadHalf = PresetStyleRenderer.measureExtraPadPx(layer.preset, scaleRatio) * 0.5f
-        if (presetPadHalf > 0f) {
-            totalL -= presetPadHalf
-            totalT -= presetPadHalf
-            totalR += presetPadHalf
-            totalB += presetPadHalf
-        }
-
-        return CombinedTextBounds(
-            left = totalL,
-            top = totalT,
-            right = totalR,
-            bottom = totalB,
-            bgLineRects = bgLineRects
-        )
     }
 
     fun measureTextLayerBounds(
@@ -624,9 +227,8 @@ class FontRenderEngine(private val context: Context) {
         val isPureColorEmojiFont = meta?.classification == FontClassification.COLOR_EMOJI
         val layerAlpha = (layer.opacity * 255f).roundToInt().coerceIn(0, 255)
         val paint = createTextPaint(layer, effectiveFontSizePx, isPureColorEmojiFont)
-        val rawSample = layer.text.ifEmpty { " " }
         val styled = buildStyledSpannable(
-            text = rawSample,
+            text = layer.text.ifEmpty { " " },
             layerFontId = layer.fontId,
             layerAlpha = layerAlpha,
             emojiSourceMode = emojiSourceMode,
@@ -646,25 +248,33 @@ class FontRenderEngine(private val context: Context) {
             .setLineSpacing(0f, layer.lineSpacingMultiplier)
             .setIncludePad(false)
             .build()
-        val ink = computeTightLayoutInkBounds(
-            layer = layer,
-            layout = layout,
-            paint = paint,
-            rawText = rawSample,
-            effectiveFontSizePx = effectiveFontSizePx,
-            alignment = alignment,
-            layoutWidth = layoutWidth,
-            emojiSourceMode = emojiSourceMode,
-            appEmojiFontId = appEmojiFontId
-        )
-        val combined = computeCombinedTextBounds(
-            layer = layer,
-            ink = ink,
-            effectiveFontSizePx = effectiveFontSizePx
-        )
+        val lineMaxW = (0 until layout.lineCount).maxOfOrNull { layout.getLineWidth(it) } ?: 20f
+        val scaleRatio = (effectiveFontSizePx / 36f).coerceAtLeast(0.25f)
+        val strokeAllow = if (layer.strokeWidth > 0f) (layer.strokeWidth * scaleRatio).coerceAtMost(24f) else 0f
+        val accent = layer.accent
+        val accentH = when (accent.mode) {
+            LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> accent.outlineWidth * scaleRatio * 2f
+            LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding * scaleRatio * 2f
+            LayerAccentMode.SHADOW -> accent.shadowDistance * scaleRatio + accent.shadowBlur * scaleRatio
+            LayerAccentMode.NONE -> 0f
+        }
+        val accentV = when (accent.mode) {
+            LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> accent.outlineWidth * scaleRatio * 2f
+            LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding * scaleRatio * 2f
+            LayerAccentMode.SHADOW -> accent.shadowDistance * scaleRatio + accent.shadowBlur * scaleRatio
+            LayerAccentMode.NONE -> 0f
+        }
+        val presetPad = PresetStyleRenderer.measureExtraPadPx(layer.preset, scaleRatio)
+        val padH = (if (layer.bgPillEnabled) effectiveFontSizePx * 0.55f else effectiveFontSizePx * 0.12f) + strokeAllow + accentH + presetPad
+        val padV = (if (layer.bgPillEnabled) effectiveFontSizePx * 0.35f else effectiveFontSizePx * 0.08f) + strokeAllow + accentV + presetPad
+        val measuredW = if (clampedExactW != null) {
+            maxOf(clampedExactW, lineMaxW + padH * 0.5f).coerceIn(24f, maxWidthPx.coerceAtLeast(24f))
+        } else {
+            (lineMaxW + padH).coerceIn(24f, maxWidthPx.coerceAtLeast(24f))
+        }
         return MeasuredTextBounds(
-            widthPx = combined.width.coerceAtLeast(4f),
-            heightPx = combined.height.coerceAtLeast(4f)
+            widthPx = measuredW,
+            heightPx = (layout.height + padV).coerceAtLeast(24f)
         )
     }
 
@@ -704,38 +314,28 @@ class FontRenderEngine(private val context: Context) {
             .obtain(styledText, 0, styledText.length, textPaint, layoutWidth)
             .setAlignment(alignment)
             .setLineSpacing(0f, layer.lineSpacingMultiplier)
-            .setIncludePad(false)
+            .setIncludePad(true)
             .build()
 
-        val ink = computeTightLayoutInkBounds(
-            layer = layer,
-            layout = staticLayout,
-            paint = textPaint,
-            rawText = layer.text,
-            effectiveFontSizePx = effectiveFontSizePx,
-            alignment = alignment,
-            layoutWidth = layoutWidth,
-            emojiSourceMode = emojiSourceMode,
-            appEmojiFontId = appEmojiFontId
-        )
-
-        val combined = computeCombinedTextBounds(
-            layer = layer,
-            ink = ink,
-            effectiveFontSizePx = effectiveFontSizePx
-        )
+        val textW = (0 until staticLayout.lineCount).maxOfOrNull { staticLayout.getLineWidth(it) } ?: 60f
+        val textH = staticLayout.height.toFloat()
 
         canvas.save()
-        canvas.translate(-combined.centerX, -combined.centerY)
+        canvas.translate(-layoutWidth / 2f, -textH / 2f)
 
         if (layer.bgPillEnabled) {
-            val padX = effectiveFontSizePx * 0.25f
-            val padY = effectiveFontSizePx * 0.15f
+            val padX = effectiveFontSizePx * 0.45f
+            val padY = effectiveFontSizePx * 0.25f
+            val left = when (layer.align) {
+                TextAlignOption.LEFT -> -padX
+                TextAlignOption.CENTER -> (layoutWidth - textW) / 2f - padX
+                TextAlignOption.RIGHT -> (layoutWidth - textW) - padX
+            }
             val pillRect = android.graphics.RectF(
-                ink.left - padX,
-                ink.top - padY,
-                ink.right + padX,
-                ink.bottom + padY
+                left,
+                -padY,
+                left + textW + padX * 2f,
+                textH + padY
             )
             val pillColorInt = layer.bgPillColorArgb.toInt()
             val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -775,8 +375,7 @@ class FontRenderEngine(private val context: Context) {
             val glowLayout = StaticLayout.Builder
                 .obtain(styledText, 0, styledText.length, glowPaint, layoutWidth)
                 .setAlignment(alignment)
-                .setLineSpacing(0f, layer.lineSpacingMultiplier)
-                .setIncludePad(false)
+                .setIncludePad(true)
                 .build()
             glowLayout.draw(canvas)
         }
@@ -802,8 +401,7 @@ class FontRenderEngine(private val context: Context) {
             val strokeLayout = StaticLayout.Builder
                 .obtain(strokeText, 0, strokeText.length, strokePaint, layoutWidth)
                 .setAlignment(alignment)
-                .setLineSpacing(0f, layer.lineSpacingMultiplier)
-                .setIncludePad(false)
+                .setIncludePad(true)
                 .build()
             strokeLayout.draw(canvas)
         }
@@ -811,20 +409,18 @@ class FontRenderEngine(private val context: Context) {
         val accent = layer.accent
         val scaleRatio = (effectiveFontSizePx / 36f).coerceAtLeast(0.25f)
         val accentColorInt = accent.accentColorArgb.toInt()
-        val accentAlpha = ((android.graphics.Color.alpha(accentColorInt) / 255f) *
-            accent.accentOpacity.coerceIn(0f, 1f) *
-            layer.opacity * 255f)
+        val accentAlpha = ((android.graphics.Color.alpha(accentColorInt) / 255f) * layer.opacity * 255f)
             .roundToInt().coerceIn(0, 255)
         var drawNormalForeground = true
 
         if (accent.isEnabled()) {
             when (accent.mode) {
-                LayerAccentMode.OUTLINE -> if (!isPureColorEmojiFont && accent.outlineWidth > 0.05f && accentAlpha > 0) {
+                LayerAccentMode.OUTLINE -> if (!isPureColorEmojiFont) {
                     val outPaint = TextPaint(textPaint).apply {
                         style = Paint.Style.STROKE
                         color = accentColorInt
                         alpha = accentAlpha
-                        strokeWidth = (accent.outlineWidth.coerceAtLeast(0f) * scaleRatio * 2f)
+                        strokeWidth = (accent.outlineWidth.coerceIn(0.5f, 40f) * scaleRatio * 2f)
                         strokeJoin = Paint.Join.ROUND
                         strokeCap = Paint.Cap.ROUND
                         clearShadowLayer()
@@ -840,18 +436,17 @@ class FontRenderEngine(private val context: Context) {
                     StaticLayout.Builder
                         .obtain(outText, 0, outText.length, outPaint, layoutWidth)
                         .setAlignment(alignment)
-                        .setLineSpacing(0f, layer.lineSpacingMultiplier)
-                        .setIncludePad(false)
+                        .setIncludePad(true)
                         .build()
                         .draw(canvas)
                 }
-                LayerAccentMode.REVERSE_OUTLINE -> if (!isPureColorEmojiFont && accent.outlineWidth > 0.05f && accentAlpha > 0) {
+                LayerAccentMode.REVERSE_OUTLINE -> if (!isPureColorEmojiFont) {
                     drawNormalForeground = false
                     val outPaint = TextPaint(textPaint).apply {
                         style = Paint.Style.STROKE
                         color = accentColorInt
                         alpha = accentAlpha
-                        strokeWidth = (accent.outlineWidth.coerceAtLeast(0f) * scaleRatio * 2f)
+                        strokeWidth = (accent.outlineWidth.coerceIn(0.5f, 40f) * scaleRatio * 2f)
                         strokeJoin = Paint.Join.ROUND
                         strokeCap = Paint.Cap.ROUND
                         clearShadowLayer()
@@ -867,8 +462,7 @@ class FontRenderEngine(private val context: Context) {
                     StaticLayout.Builder
                         .obtain(revStrokeText, 0, revStrokeText.length, outPaint, layoutWidth)
                         .setAlignment(alignment)
-                        .setLineSpacing(0f, layer.lineSpacingMultiplier)
-                        .setIncludePad(false)
+                        .setIncludePad(true)
                         .build()
                         .draw(canvas)
 
@@ -881,44 +475,74 @@ class FontRenderEngine(private val context: Context) {
                     StaticLayout.Builder
                         .obtain(styledText, 0, styledText.length, revFillPaint, layoutWidth)
                         .setAlignment(alignment)
-                        .setLineSpacing(0f, layer.lineSpacingMultiplier)
-                        .setIncludePad(false)
+                        .setIncludePad(true)
                         .build()
                         .draw(canvas)
                 }
-                LayerAccentMode.BACKGROUND -> if (accentAlpha > 0) {
-                    val cornerPx = (accent.bgCornerRadius.coerceAtLeast(0f) * scaleRatio)
-                    val unionPath = android.graphics.Path()
-                    for (rect in combined.bgLineRects) {
-                        val rectPath = android.graphics.Path().apply {
-                            addRect(rect, android.graphics.Path.Direction.CW)
-                        }
-                        if (unionPath.isEmpty) {
-                            unionPath.set(rectPath)
-                        } else {
-                            unionPath.op(rectPath, android.graphics.Path.Op.UNION)
-                        }
+                LayerAccentMode.BACKGROUND -> {
+                    val padPx = (accent.bgPadding * scaleRatio).coerceIn(2f, 120f)
+                    val cornerPx = (accent.bgCornerRadius * scaleRatio).coerceAtLeast(0f)
+                    val bgLeft = when (layer.align) {
+                        TextAlignOption.LEFT -> -padPx
+                        TextAlignOption.CENTER -> (layoutWidth - textW) / 2f - padPx
+                        TextAlignOption.RIGHT -> (layoutWidth - textW) - padPx
                     }
-                    if (unionPath.isEmpty) {
-                        unionPath.addRect(
-                            RectF(ink.left, ink.top, ink.right, ink.bottom),
-                            android.graphics.Path.Direction.CW
-                        )
-                    }
+                    val bgRect = RectF(bgLeft, -padPx * 0.55f, bgLeft + textW + padPx * 2f, textH + padPx * 0.55f)
                     val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = accentColorInt
                         alpha = accentAlpha
-                        if (cornerPx > 0.5f) {
-                            pathEffect = android.graphics.CornerPathEffect(cornerPx)
+                    }
+                    canvas.drawRoundRect(bgRect, cornerPx, cornerPx, bgPaint)
+                }
+                LayerAccentMode.REVERSE_BACKGROUND -> {
+                    drawNormalForeground = false
+                    val padX = (accent.bgPadding * scaleRatio).coerceIn(2f, 120f)
+                    val padY = (padX * 0.48f).coerceIn(2f, 70f)
+                    val cornerPx = (accent.bgCornerRadius * scaleRatio).coerceAtLeast(0f)
+
+                    val lineRects = mutableListOf<RectF>()
+                    for (i in 0 until staticLayout.lineCount) {
+                        val startIdx = staticLayout.getLineStart(i).coerceIn(0, layer.text.length)
+                        val endIdx = staticLayout.getLineEnd(i).coerceIn(startIdx, layer.text.length)
+                        if (layer.text.substring(startIdx, endIdx).isBlank()) continue
+                        val contentW = staticLayout.getLineMax(i).coerceAtLeast(4f)
+                        val rawL = staticLayout.getLineLeft(i)
+                        val rawR = staticLayout.getLineRight(i)
+                        val (cl, cr) = when (layer.align) {
+                            TextAlignOption.LEFT -> rawL to (rawL + contentW)
+                            TextAlignOption.RIGHT -> (rawR - contentW) to rawR
+                            TextAlignOption.CENTER -> {
+                                val mid = (rawL + rawR) * 0.5f
+                                (mid - contentW * 0.5f) to (mid + contentW * 0.5f)
+                            }
+                        }
+                        val lt = staticLayout.getLineTop(i).toFloat()
+                        val lb = staticLayout.getLineBottom(i).toFloat()
+                        lineRects.add(RectF(cl - padX, lt - padY, cr + padX, lb + padY))
+                    }
+
+                    for (idx in 0 until lineRects.size - 1) {
+                        val cur = lineRects[idx]
+                        val nxt = lineRects[idx + 1]
+                        if (kotlin.math.abs(cur.left - nxt.left) < padX * 0.25f) {
+                            val minL = kotlin.math.min(cur.left, nxt.left)
+                            cur.left = minL
+                            nxt.left = minL
+                        }
+                        if (kotlin.math.abs(cur.right - nxt.right) < padX * 0.25f) {
+                            val maxR = kotlin.math.max(cur.right, nxt.right)
+                            cur.right = maxR
+                            nxt.right = maxR
+                        }
+                        if (nxt.top <= cur.bottom + padY * 1.4f && cur.right > nxt.left && nxt.right > cur.left) {
+                            val midY = (cur.bottom + nxt.top) * 0.5f
+                            cur.bottom = kotlin.math.max(cur.bottom, midY + 1f)
+                            nxt.top = kotlin.math.min(nxt.top, midY - 1f)
                         }
                     }
-                    canvas.drawPath(unionPath, bgPaint)
-                }
-                LayerAccentMode.REVERSE_BACKGROUND -> if (accentAlpha > 0) {
-                    drawNormalForeground = false
-                    val cornerPx = (accent.bgCornerRadius.coerceAtLeast(0f) * scaleRatio)
+
                     val unionPath = android.graphics.Path()
-                    for (rect in combined.bgLineRects) {
+                    for (rect in lineRects) {
                         val rectPath = android.graphics.Path().apply {
                             addRect(rect, android.graphics.Path.Direction.CW)
                         }
@@ -928,12 +552,18 @@ class FontRenderEngine(private val context: Context) {
                             unionPath.op(rectPath, android.graphics.Path.Op.UNION)
                         }
                     }
-                    if (unionPath.isEmpty) {
+                    if (lineRects.isEmpty()) {
+                        val fallbackLeft = when (layer.align) {
+                            TextAlignOption.LEFT -> -padX
+                            TextAlignOption.CENTER -> (layoutWidth - textW) / 2f - padX
+                            TextAlignOption.RIGHT -> (layoutWidth - textW) - padX
+                        }
                         unionPath.addRect(
-                            RectF(ink.left, ink.top, ink.right, ink.bottom),
+                            RectF(fallbackLeft, -padY, fallbackLeft + textW + padX * 2f, textH + padY),
                             android.graphics.Path.Direction.CW
                         )
                     }
+
                     val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = accentColorInt
                         alpha = accentAlpha
@@ -952,44 +582,27 @@ class FontRenderEngine(private val context: Context) {
                     StaticLayout.Builder
                         .obtain(styledText, 0, styledText.length, fgPaint, layoutWidth)
                         .setAlignment(alignment)
-                        .setLineSpacing(0f, layer.lineSpacingMultiplier)
-                        .setIncludePad(false)
+                        .setIncludePad(true)
                         .build()
                         .draw(canvas)
                 }
-                LayerAccentMode.SHADOW -> if (accentAlpha > 0) {
-                    val spreadPx = (accent.shadowSpread.coerceAtLeast(0f) * scaleRatio)
-                    val blurPx = (accent.shadowBlur.coerceAtLeast(0f) * scaleRatio).coerceIn(0f, 120f)
-                    val distPx = (accent.shadowDistance.coerceAtLeast(0f) * scaleRatio)
+                LayerAccentMode.SHADOW -> {
+                    val blurPx = (accent.shadowBlur * scaleRatio).coerceIn(1f, 90f)
+                    val distPx = (accent.shadowDistance * scaleRatio).coerceIn(0f, 90f)
                     val shPaint = TextPaint(textPaint).apply {
                         if (!isPureColorEmojiFont) {
                             color = accentColorInt
                         }
                         alpha = accentAlpha
-                        if (spreadPx > 0.2f && !isPureColorEmojiFont) {
-                            style = Paint.Style.FILL_AND_STROKE
-                            strokeWidth = spreadPx * 2f
-                            strokeJoin = Paint.Join.ROUND
-                            strokeCap = Paint.Cap.ROUND
-                        } else {
-                            style = Paint.Style.FILL
-                        }
-                        maskFilter = if (blurPx > 0.4f) {
-                            BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
-                        } else {
-                            null
-                        }
+                        maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
                     }
                     val shLayout = StaticLayout.Builder
                         .obtain(styledText, 0, styledText.length, shPaint, layoutWidth)
                         .setAlignment(alignment)
-                        .setLineSpacing(0f, layer.lineSpacingMultiplier)
-                        .setIncludePad(false)
+                        .setIncludePad(true)
                         .build()
                     canvas.save()
-                    if (distPx > 0.05f) {
-                        canvas.translate(distPx * 0.55f, distPx * 0.75f)
-                    }
+                    canvas.translate(distPx * 0.55f, distPx * 0.75f)
                     shLayout.draw(canvas)
                     canvas.restore()
                 }
