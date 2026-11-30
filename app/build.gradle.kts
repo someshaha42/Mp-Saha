@@ -26,8 +26,8 @@ android {
   val hasNativeNdkToolchain = sdkRootPath != null &&
     installedNdkDir != null &&
     file("$sdkRootPath/cmake/3.22.1").exists()
-  if (hasNativeNdkToolchain && installedNdkDir != null) {
-    ndkVersion = installedNdkDir.name
+  installedNdkDir?.takeIf { hasNativeNdkToolchain }?.let {
+    ndkVersion = it.name
   }
 
   defaultConfig {
