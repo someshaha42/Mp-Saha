@@ -443,19 +443,19 @@ class FontRenderEngine(private val context: Context) {
         val inkH = (maxInkBottom - minInkTop).coerceAtLeast(4f)
 
         val scaleRatio = (effectiveFontSizePx / 36f).coerceAtLeast(0.25f)
-        val strokeAllow = if (layer.strokeWidth > 0f) (layer.strokeWidth * scaleRatio).coerceAtMost(24f) else 0f
+        val strokeAllow = if (layer.strokeWidth > 0f) (layer.strokeWidth * scaleRatio).coerceAtMost(24f * scaleRatio) else 0f
         val accent = layer.accent
         val accentH = when (accent.mode) {
             LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> accent.outlineWidth.coerceAtLeast(0f) * scaleRatio * 2f
-            LayerAccentMode.BACKGROUND -> (accent.bgPadding + accent.bgCornerRadius * 0.16f).coerceAtLeast(0f) * scaleRatio * 2f
-            LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding * scaleRatio * 2f
+            LayerAccentMode.BACKGROUND -> (accent.bgPadding + accent.bgCornerRadius * 0.16f).coerceIn(0f, 260f) * scaleRatio * 2f
+            LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
             LayerAccentMode.SHADOW -> accent.shadowDistance * scaleRatio + accent.shadowBlur * scaleRatio
             LayerAccentMode.NONE -> 0f
         }
         val accentV = when (accent.mode) {
             LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> accent.outlineWidth.coerceAtLeast(0f) * scaleRatio * 2f
-            LayerAccentMode.BACKGROUND -> (accent.bgPadding + accent.bgCornerRadius * 0.16f).coerceAtLeast(0f) * scaleRatio * 1.1f
-            LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding * scaleRatio * 2f
+            LayerAccentMode.BACKGROUND -> (accent.bgPadding + accent.bgCornerRadius * 0.16f).coerceIn(0f, 260f) * scaleRatio * 1.1f
+            LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
             LayerAccentMode.SHADOW -> accent.shadowDistance * scaleRatio + accent.shadowBlur * scaleRatio
             LayerAccentMode.NONE -> 0f
         }
@@ -713,23 +713,35 @@ class FontRenderEngine(private val context: Context) {
                 }
                 LayerAccentMode.BACKGROUND -> {
                     val cornerPx = (accent.bgCornerRadius * scaleRatio).coerceAtLeast(0f)
-                    val padPx = ((accent.bgPadding + accent.bgCornerRadius * 0.16f) * scaleRatio).coerceIn(0f, 120f)
-                    val bgRect = RectF(
-                        metrics.minInkLeft - padPx,
-                        metrics.minInkTop - padPx * 0.55f,
-                        metrics.maxInkRight + padPx,
-                        metrics.maxInkBottom + padPx * 0.55f
-                    )
+                    val basePad = (accent.bgPadding + accent.bgCornerRadius * 0.16f).coerceIn(-36f, 260f)
+                    val padPx = basePad * scaleRatio
+                    var left = metrics.minInkLeft - padPx
+                    var top = metrics.minInkTop - padPx * 0.55f
+                    var right = metrics.maxInkRight + padPx
+                    var bottom = metrics.maxInkBottom + padPx * 0.55f
+                    val minSpan = (4f * scaleRatio).coerceAtLeast(4f)
+                    if (right - left < minSpan) {
+                        val mid = (left + right) * 0.5f
+                        left = mid - minSpan * 0.5f
+                        right = mid + minSpan * 0.5f
+                    }
+                    if (bottom - top < minSpan) {
+                        val mid = (top + bottom) * 0.5f
+                        top = mid - minSpan * 0.5f
+                        bottom = mid + minSpan * 0.5f
+                    }
+                    val bgRect = RectF(left, top, right, bottom)
+                    val safeCorner = cornerPx.coerceIn(0f, minOf(bgRect.width(), bgRect.height()) * 0.5f)
                     val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = accentColorInt
                         alpha = accentAlpha
                     }
-                    canvas.drawRoundRect(bgRect, cornerPx, cornerPx, bgPaint)
+                    canvas.drawRoundRect(bgRect, safeCorner, safeCorner, bgPaint)
                 }
                 LayerAccentMode.REVERSE_BACKGROUND -> {
                     drawNormalForeground = false
-                    val padX = (accent.bgPadding * scaleRatio).coerceIn(2f, 120f)
-                    val padY = (padX * 0.48f).coerceIn(2f, 70f)
+                    val padX = (accent.bgPadding.coerceIn(1f, 260f) * scaleRatio).coerceAtLeast(2f)
+                    val padY = (padX * 0.48f).coerceAtLeast(2f)
                     val cornerPx = (accent.bgCornerRadius * scaleRatio).coerceAtLeast(0f)
 
                     val lineRects = mutableListOf<RectF>()

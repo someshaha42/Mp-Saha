@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -54,7 +53,6 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FlipToBack
@@ -179,129 +177,6 @@ internal val LAYER_COLORS = listOf(
     0xFFFFFFFF, 0xFF000000, 0xFFFF4D4F, 0xFFFFB020,
     0xFF22C55E, 0xFF2D8CFF, 0xFF00D4B4, 0xFF9333EA
 )
-
-/**
- * Pure, distraction-free outer bottom Horizontal Layer Strip:
- * - No hold/long-press options or multi-select.
- * - Gentle, animated 1-step-at-a-time horizontal swipe reordering so layers glide smoothly without jumping 10 slots.
- */
-@Composable
-fun HorizontalLayerStrip(
-    layers: List<EditorLayer>,
-    selectedLayerId: String?,
-    imageBitmaps: Map<String, Bitmap>,
-    onSelectLayer: (String) -> Unit,
-    onMoveLayerOrder: (layerId: String, direction: Int) -> Unit
-) {
-    val displayLayers = remember(layers) { layers.reversed() }
-
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(78.dp)
-            .testTag("horizontal_layer_strip")
-    ) {
-        if (layers.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "No Layers • Tap Photo / Text",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else {
-            LazyRow(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items(displayLayers, key = { it.id }) { layer ->
-                    val isSelected = layer.id == selectedLayerId
-                    val dragThresholdPx = with(LocalDensity.current) { 74.dp.toPx() }
-                    var dragAccumulator by remember(layer.id) { mutableFloatStateOf(0f) }
-                    var lastSwapTimeMs by remember(layer.id) { mutableLongStateOf(0L) }
-                    var isDragging by remember(layer.id) { mutableStateOf(false) }
-
-                    Box(
-                        modifier = Modifier
-                            .animateItem(
-                                placementSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMediumLow
-                                )
-                            )
-                            .zIndex(if (isDragging) 10f else 0f)
-                            .graphicsLayer {
-                                translationX = (dragAccumulator * 0.55f).coerceIn(-42f, 42f)
-                                scaleX = if (isDragging) 1.06f else 1f
-                                scaleY = if (isDragging) 1.06f else 1f
-                            }
-                            .size(width = 62.dp, height = 62.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (layer is GroupLayer) StudioPurple.copy(alpha = 0.14f)
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            )
-                            .border(
-                                width = if (isSelected) 2.dp else 1.dp,
-                                color = when {
-                                    isSelected -> StudioAzure
-                                    layer is GroupLayer -> StudioPurple.copy(alpha = 0.7f)
-                                    else -> MaterialTheme.colorScheme.outline
-                                },
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .pointerInput(layer.id, dragThresholdPx) {
-                                detectHorizontalDragGestures(
-                                    onDragStart = {
-                                        isDragging = true
-                                        dragAccumulator = 0f
-                                    },
-                                    onDragEnd = {
-                                        isDragging = false
-                                        dragAccumulator = 0f
-                                    },
-                                    onDragCancel = {
-                                        isDragging = false
-                                        dragAccumulator = 0f
-                                    },
-                                    onHorizontalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        // Smoothly damped accumulator + 420ms step cooldown so
-                                        // a swipe moves strictly 1 layer slot at a time cleanly!
-                                        dragAccumulator += dragAmount
-                                        val now = System.currentTimeMillis()
-                                        if (now - lastSwapTimeMs >= 420L) {
-                                            if (dragAccumulator <= -dragThresholdPx) {
-                                                onMoveLayerOrder(layer.id, +1)
-                                                lastSwapTimeMs = now
-                                                dragAccumulator = 0f
-                                            } else if (dragAccumulator >= dragThresholdPx) {
-                                                onMoveLayerOrder(layer.id, -1)
-                                                lastSwapTimeMs = now
-                                                dragAccumulator = 0f
-                                            }
-                                        }
-                                    }
-                                )
-                            }
-                            .clickable { onSelectLayer(layer.id) }
-                            .testTag("layer_thumb_${layer.id}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        LayerMiniThumbnail(layer = layer, imageBitmaps = imageBitmaps)
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun LayerMiniThumbnail(
@@ -762,7 +637,7 @@ private fun DrawerLayerRow(
     val density = LocalDensity.current
     val selIndex = selectionOrder.indexOf(layer.id)
     val isSelected = if (isMergeCheckMode) isMergeChecked else (layer.id == selectedLayerId || selIndex >= 0)
-    val dragStepPx = with(density) { 34.dp.toPx() }
+    val dragStepPx = with(density) { 28.dp.toPx() }
     var dragAccumY by remember(layer.id) { mutableFloatStateOf(0f) }
     var lastReorderTime by remember(layer.id) { mutableLongStateOf(0L) }
     var isReordering by remember(layer.id) { mutableStateOf(false) }
@@ -777,6 +652,8 @@ private fun DrawerLayerRow(
                 .fillMaxWidth()
                 .graphicsLayer {
                     translationY = (dragAccumY * 0.45f).coerceIn(-24f, 24f)
+                    scaleX = if (isReordering) 1.02f else 1f
+                    scaleY = if (isReordering) 1.02f else 1f
                 }
                 .clip(RoundedCornerShape(10.dp))
                 .background(
@@ -795,64 +672,52 @@ private fun DrawerLayerRow(
                     },
                     shape = RoundedCornerShape(10.dp)
                 )
+                .then(
+                    if (!isMergeCheckMode) {
+                        Modifier.pointerInput(layer.id, dragStepPx) {
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    isReordering = true
+                                    dragAccumY = 0f
+                                    onDismissActionPopup()
+                                },
+                                onDragEnd = {
+                                    isReordering = false
+                                    dragAccumY = 0f
+                                },
+                                onDragCancel = {
+                                    isReordering = false
+                                    dragAccumY = 0f
+                                },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragAccumY += dragAmount
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastReorderTime >= 180L) {
+                                        if (dragAccumY <= -dragStepPx) {
+                                            onMoveUp()
+                                            lastReorderTime = now
+                                            dragAccumY = 0f
+                                        } else if (dragAccumY >= dragStepPx) {
+                                            onMoveDown()
+                                            lastReorderTime = now
+                                            dragAccumY = 0f
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    } else Modifier
+                )
                 .clickable(onClick = onTapRow)
-                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
                 .testTag("drawer_layer_row_${layer.id}")
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (!isMergeCheckMode) {
-                    // Vertical drag grip to move layer up (in front) / down (behind)
-                    Box(
-                        modifier = Modifier
-                            .size(width = 24.dp, height = 34.dp)
-                            .pointerInput(layer.id, dragStepPx) {
-                                detectVerticalDragGestures(
-                                    onDragStart = {
-                                        isReordering = true
-                                        dragAccumY = 0f
-                                    },
-                                    onDragEnd = {
-                                        isReordering = false
-                                        dragAccumY = 0f
-                                    },
-                                    onDragCancel = {
-                                        isReordering = false
-                                        dragAccumY = 0f
-                                    },
-                                    onVerticalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        dragAccumY += dragAmount
-                                        val now = System.currentTimeMillis()
-                                        if (now - lastReorderTime >= 280L) {
-                                            // Top of drawer list is front (+1), dragging UP lifts layer forward
-                                            if (dragAccumY <= -dragStepPx) {
-                                                onMoveUp()
-                                                lastReorderTime = now
-                                                dragAccumY = 0f
-                                            } else if (dragAccumY >= dragStepPx) {
-                                                onMoveDown()
-                                                lastReorderTime = now
-                                                dragAccumY = 0f
-                                            }
-                                        }
-                                    }
-                                )
-                            }
-                            .testTag("drawer_drag_handle_${layer.id}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DragIndicator,
-                            contentDescription = "Drag to Reorder",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
 
                 Box(
                     modifier = Modifier
@@ -2565,7 +2430,7 @@ fun SaveExportDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Output: ${targetW} × ${targetH} px (${canvas.label}) • 5K • ${selectedFormat.label}",
+                        text = "Output: Auto-Crop • 5K Ultra HD • ${selectedFormat.label}",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)

@@ -23,12 +23,14 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,8 +62,13 @@ import com.example.model.TextLayer
 import com.example.ui.EyedropperTarget
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioEmerald
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+
+private const val DEFAULT_OUTLINE_BG_SIZE = 14f
+private const val MIN_OUTLINE_BG_SIZE = -16f
+private const val MAX_OUTLINE_BG_SIZE = 140f
 
 private val OUTLINE_TAB_MODES = listOf(
     LayerAccentMode.OUTLINE,
@@ -220,7 +227,6 @@ fun OutlineToolPanel(
                                         accent = prev.accent.copy(
                                             mode = LayerAccentMode.BACKGROUND,
                                             bgCornerRadius = r.coerceAtLeast(0f),
-                                            bgPadding = 0f,
                                             bgPaddingLeft = null,
                                             bgPaddingRight = null,
                                             bgPaddingTop = null,
@@ -228,6 +234,40 @@ fun OutlineToolPanel(
                                         )
                                     )
                                 }
+                            },
+                            onCommit = onEndTransaction
+                        )
+
+                        BackgroundSizeSliderRow(
+                            value = currentAccent.bgPadding,
+                            onValueChange = { nextSize ->
+                                onUpdateEffectStyleTransient { prev ->
+                                    prev.copy(
+                                        accent = prev.accent.copy(
+                                            mode = LayerAccentMode.BACKGROUND,
+                                            bgPadding = nextSize,
+                                            bgPaddingLeft = null,
+                                            bgPaddingRight = null,
+                                            bgPaddingTop = null,
+                                            bgPaddingBottom = null
+                                        )
+                                    )
+                                }
+                            },
+                            onReset = {
+                                onUpdateEffectStyleTransient { prev ->
+                                    prev.copy(
+                                        accent = prev.accent.copy(
+                                            mode = LayerAccentMode.BACKGROUND,
+                                            bgPadding = DEFAULT_OUTLINE_BG_SIZE,
+                                            bgPaddingLeft = null,
+                                            bgPaddingRight = null,
+                                            bgPaddingTop = null,
+                                            bgPaddingBottom = null
+                                        )
+                                    )
+                                }
+                                onEndTransaction()
                             },
                             onCommit = onEndTransaction
                         )
@@ -282,13 +322,79 @@ private fun defaultOutlineTabAccent(mode: LayerAccentMode): LayerAccentStyle {
             accentColorArgb = 0xFF000000L,
             accentOpacity = 1f,
             bgCornerRadius = 0f,
-            bgPadding = 0f,
-            bgPaddingLeft = 0f,
-            bgPaddingRight = 0f,
-            bgPaddingTop = 0f,
-            bgPaddingBottom = 0f
+            bgPadding = DEFAULT_OUTLINE_BG_SIZE,
+            bgPaddingLeft = null,
+            bgPaddingRight = null,
+            bgPaddingTop = null,
+            bgPaddingBottom = null
         )
         else -> LayerAccentStyle(mode = LayerAccentMode.NONE)
+    }
+}
+
+@Composable
+private fun BackgroundSizeSliderRow(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onReset: () -> Unit,
+    onCommit: () -> Unit
+) {
+    val clampedVal = value.coerceIn(MIN_OUTLINE_BG_SIZE, MAX_OUTLINE_BG_SIZE)
+    val isAtDefault = abs(clampedVal - DEFAULT_OUTLINE_BG_SIZE) < 0.5f
+
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Size",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = if (isAtDefault) "Default (${DEFAULT_OUTLINE_BG_SIZE.roundToInt()})" else "${clampedVal.roundToInt()}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(
+                    onClick = onReset,
+                    enabled = !isAtDefault,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("outline_bg_size_reset_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = "Reset Size",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Reset", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+        Slider(
+            value = clampedVal,
+            onValueChange = { raw ->
+                val snapped = if (abs(raw - DEFAULT_OUTLINE_BG_SIZE) < 1.8f) {
+                    DEFAULT_OUTLINE_BG_SIZE
+                } else {
+                    raw.coerceIn(MIN_OUTLINE_BG_SIZE, MAX_OUTLINE_BG_SIZE)
+                }
+                onValueChange(snapped)
+            },
+            onValueChangeFinished = onCommit,
+            valueRange = MIN_OUTLINE_BG_SIZE..MAX_OUTLINE_BG_SIZE,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("outline_bg_size_slider")
+        )
     }
 }
 

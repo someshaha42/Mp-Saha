@@ -51,7 +51,6 @@ import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -146,7 +145,6 @@ import com.example.ui.EyedropperTarget
 import com.example.ui.StudioViewModel
 import com.example.ui.ToolDrawerTab
 import com.example.ui.components.AdjustToolPanel
-import com.example.ui.components.CanvasSettingsPanel
 import com.example.ui.components.ColorToolPanel
 import com.example.ui.components.CropToolPanel
 import com.example.ui.components.DrawerDragCloseHandle
@@ -156,7 +154,6 @@ import com.example.ui.components.FilterToolPanel
 import com.example.ui.components.FloatingEyedropperOverlay
 import com.example.ui.components.FontBrowserToolPanel
 import com.example.ui.components.FormatToolPanel
-import com.example.ui.components.HorizontalLayerStrip
 import com.example.ui.components.LayersSideDrawer
 import com.example.ui.components.MyProjectsSideDrawer
 import com.example.ui.components.OutlineToolPanel
@@ -178,7 +175,6 @@ import kotlin.math.roundToInt
 
 private enum class ThreeDotSheetSection(val title: String) {
     NONE(""),
-    CANVAS("Canvas"),
     EMOJI("Emoji")
 }
 
@@ -403,15 +399,7 @@ fun EditorScreen(
                                 onDismissRequest = { showThreeDotMenu = false }
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("1. Canvas") },
-                                    leadingIcon = { Icon(Icons.Rounded.AspectRatio, contentDescription = null) },
-                                    onClick = {
-                                        showThreeDotMenu = false
-                                        activeThreeDotSection = ThreeDotSheetSection.CANVAS
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("2. Emoji") },
+                                    text = { Text("1. Emoji") },
                                     leadingIcon = { Icon(Icons.Rounded.EmojiEmotions, contentDescription = null) },
                                     onClick = {
                                         showThreeDotMenu = false
@@ -419,7 +407,7 @@ fun EditorScreen(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("3. My Projects") },
+                                    text = { Text("2. My Projects") },
                                     leadingIcon = { Icon(Icons.Rounded.FolderCopy, contentDescription = null) },
                                     modifier = Modifier.testTag("menu_my_projects"),
                                     onClick = {
@@ -464,9 +452,8 @@ fun EditorScreen(
                                 .fillMaxWidth()
                                 .testTag("top_controls_row2")
                         ) {
-                            val canvasRatioForTop = document.canvas.ratioFloat.coerceAtLeast(0.1f)
                             val topCols = (maxWidth / 60.dp).toInt().coerceIn(3, 9)
-                            val allowTwoTopRows = canvasRatioForTop >= 0.85f || maxWidth >= 500.dp
+                            val allowTwoTopRows = maxWidth >= 500.dp
                             val neededTopRows = ceil(topControls.size / topCols.toFloat()).toInt().coerceAtLeast(1)
                             val topRowsPerPage = if (allowTwoTopRows) minOf(2, neededTopRows) else 1
                             val topPageSize = (topCols * topRowsPerPage).coerceAtLeast(1)
@@ -562,41 +549,26 @@ fun EditorScreen(
             val availH = maxHeight
             val availWpx = with(density) { availW.toPx() }
             val availHpx = with(density) { availH.toPx() }
-            val canvasRatio = document.canvas.ratioFloat.coerceAtLeast(0.1f)
-            val estimatedCanvasH = ((availW - 16.dp).coerceAtLeast(120.dp)) / canvasRatio
-            val spareVerticalDp = (availH - estimatedCanvasH).coerceAtLeast(0.dp)
-            val isSpaciousLandscapeCanvas = canvasRatio > 1.15f && spareVerticalDp > 220.dp
-            val centerCanvasInSpaciousLandscape = isSpaciousLandscapeCanvas && activeToolDrawer == ToolDrawerTab.NONE
             val bottomBarReserveDp = 72.dp
             val maxSafeDrawerHeight = (availH - bottomBarReserveDp - 120.dp).coerceAtLeast(96.dp)
-            val dockedPanelHeight = when {
-                activeToolDrawer == ToolDrawerTab.POSITION -> (availH * 0.27f).coerceIn(168.dp, 200.dp)
-                activeToolDrawer == ToolDrawerTab.FORMAT -> (availH * 0.34f).coerceIn(210.dp, 250.dp)
-                activeToolDrawer == ToolDrawerTab.OUTLINE -> (availH * 0.36f).coerceIn(218.dp, 260.dp)
-                isSpaciousLandscapeCanvas -> (availH * 0.34f).coerceIn(148.dp, 210.dp)
+            val dockedPanelHeight = when (activeToolDrawer) {
+                ToolDrawerTab.POSITION -> (availH * 0.27f).coerceIn(168.dp, 200.dp)
+                ToolDrawerTab.FORMAT -> (availH * 0.34f).coerceIn(210.dp, 250.dp)
+                ToolDrawerTab.OUTLINE -> (availH * 0.36f).coerceIn(218.dp, 260.dp)
                 else -> (availH * 0.25f).coerceIn(156.dp, 192.dp)
             }.coerceAtMost(maxSafeDrawerHeight)
 
             Column(modifier = Modifier.fillMaxSize()) {
-                if (centerCanvasInSpaciousLandscape) {
-                    Spacer(modifier = Modifier.weight(0.28f))
-                }
-
-                // Canvas Viewport (strictly above bottom layers/tabs/docked option panel)
+                // Full-area middle Canvas Viewport (between Top Bar and Bottom Dock)
                 Box(
-                    modifier = (if (centerCanvasInSpaciousLandscape) {
-                        Modifier
-                            .fillMaxWidth()
-                            .height(estimatedCanvasH.coerceIn(140.dp, availH * 0.56f))
-                    } else {
-                        Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    }).onGloballyPositioned { coords ->
-                        val pos = coords.positionInRoot()
-                        canvasRightInRoot = pos.x + coords.size.width
-                        canvasTopInRoot = pos.y
-                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .onGloballyPositioned { coords ->
+                            val pos = coords.positionInRoot()
+                            canvasRightInRoot = pos.x + coords.size.width
+                            canvasTopInRoot = pos.y
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     EditorCanvasViewport(
@@ -658,11 +630,14 @@ fun EditorScreen(
                         onCommitCrop = { viewModel.updateSelectedLayerCrop(it) },
                         onEyedropperTap = { nx, ny ->
                             scope.launch {
+                                val vpW = canvasViewportSizePx.first.coerceAtLeast(1f)
+                                val vpH = canvasViewportSizePx.second.coerceAtLeast(1f)
+                                val vpRatio = (vpW / vpH).coerceIn(0.1f, 10f)
                                 val bmp = viewModel.mediaManager.renderProjectToBitmap(
                                     document = document,
                                     fontRenderEngine = viewModel.fontRenderEngine,
                                     targetWidth = 360,
-                                    targetHeight = (360 / document.canvas.ratioFloat).roundToInt().coerceAtLeast(180)
+                                    targetHeight = (360f / vpRatio).roundToInt().coerceIn(120, 1200)
                                 )
                                 val px = (nx * (bmp.width - 1)).roundToInt().coerceIn(0, bmp.width - 1)
                                 val py = (ny * (bmp.height - 1)).roundToInt().coerceIn(0, bmp.height - 1)
@@ -677,6 +652,7 @@ fun EditorScreen(
                         },
                         onCanvasViewportSizeChanged = { w, h ->
                             canvasViewportSizePx = w to h
+                            viewModel.updateCanvasViewportSize(w, h)
                         }
                     )
 
@@ -765,31 +741,13 @@ fun EditorScreen(
                     }
                 }
 
-                if (centerCanvasInSpaciousLandscape) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                }
-
-                // Bottom Dock Area: Layer Strip (when closed) OR Docked Scrollable Option Panel (when open) + Bottom Tool Bar
+                // Bottom Dock Area: Docked Scrollable Option Panel (when open) + Bottom Tool Bar
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .pointerInput(Unit) { detectTapGestures { } }
                         .testTag("bottom_dock_area")
                 ) {
-                    // Always-visible Horizontal Layer Strip whenever NO tool option panel or inline keyboard is open
-                    AnimatedVisibility(
-                        visible = activeToolDrawer == ToolDrawerTab.NONE && !isInlineTextEditing && !isCreatorViewActive,
-                        enter = expandVertically(animationSpec = tween(motionSpecs.panelEnterMs)),
-                        exit = shrinkVertically(animationSpec = tween(motionSpecs.panelExitMs))
-                    ) {
-                        HorizontalLayerStrip(
-                            layers = document.layers,
-                            selectedLayerId = document.selectedLayerId,
-                            imageBitmaps = imageBitmaps,
-                            onSelectLayer = { viewModel.selectLayer(it) },
-                            onMoveLayerOrder = { id, dir -> viewModel.moveLayerOrder(id, dir) }
-                        )
-                    }
 
                     // Full-screen text input overlay is rendered at root level when isInlineTextEditing is true
 
@@ -1097,7 +1055,7 @@ fun EditorScreen(
                                         val maxSpareRows = if (activeToolDrawer != ToolDrawerTab.NONE) {
                                             1
                                         } else {
-                                            ((spareVerticalDp - 72.dp) / 60.dp).toInt().coerceIn(1, 3)
+                                            ((availH - 360.dp).coerceAtLeast(0.dp) / 60.dp).toInt().coerceIn(1, 2)
                                         }
                                         val neededRows = ceil(dockTools.size / cols.toFloat()).toInt().coerceAtLeast(1)
                                         val rowsPerPage = minOf(neededRows, maxSpareRows).coerceAtLeast(1)
@@ -1161,10 +1119,6 @@ fun EditorScreen(
                             }
                         }
                     }
-
-                if (centerCanvasInSpaciousLandscape) {
-                    Spacer(modifier = Modifier.weight(0.72f))
-                }
             }
 
             // Movable Floating Zoom & Layers Buttons (invisible via alpha in Creator Mode, staying clickable/draggable in exact spot)
@@ -1384,7 +1338,7 @@ fun EditorScreen(
         }
     }
 
-    // 3-Dot Bottom Sheet (Canvas | Emoji)
+    // 3-Dot Bottom Sheet (Emoji Settings)
     if (activeThreeDotSection != ThreeDotSheetSection.NONE) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -1401,44 +1355,14 @@ fun EditorScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ThreeDotSheetSection.entries
-                        .filter { it != ThreeDotSheetSection.NONE }
-                        .forEach { sec ->
-                            FilterChip(
-                                selected = activeThreeDotSection == sec,
-                                onClick = { activeThreeDotSection = sec },
-                                label = { Text(sec.title) }
-                            )
-                        }
-                }
-
-                when (activeThreeDotSection) {
-                    ThreeDotSheetSection.CANVAS -> {
-                        CanvasSettingsPanel(
-                            canvas = document.canvas,
-                            onSelectSquare = { viewModel.selectSquareCanvas() },
-                            onSelectPreset = { viewModel.selectCanvasPreset(it) },
-                            onApplyCustom = { r, p, preferPx ->
-                                viewModel.applyCustomCanvas(r, p, preferPx)
-                            }
-                        )
-                    }
-                    ThreeDotSheetSection.EMOJI -> {
-                        EmojiSettingsPanel(
-                            emojiSourceMode = document.emojiSourceMode,
-                            appEmojiFontId = document.appEmojiFontId,
-                            fontsRecentToOld = fontsRecentToOld,
-                            renderEngine = viewModel.fontRenderEngine,
-                            onSelectMode = { viewModel.setEmojiSourceMode(it) },
-                            onSelectAppEmojiFont = { viewModel.setAppEmojiFont(it) }
-                        )
-                    }
-                    ThreeDotSheetSection.NONE -> Unit
-                }
+                EmojiSettingsPanel(
+                    emojiSourceMode = document.emojiSourceMode,
+                    appEmojiFontId = document.appEmojiFontId,
+                    fontsRecentToOld = fontsRecentToOld,
+                    renderEngine = viewModel.fontRenderEngine,
+                    onSelectMode = { viewModel.setEmojiSourceMode(it) },
+                    onSelectAppEmojiFont = { viewModel.setAppEmojiFont(it) }
+                )
 
                 Spacer(modifier = Modifier.height(12.dp))
             }

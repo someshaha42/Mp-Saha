@@ -825,13 +825,15 @@ class PixelForgeEngineTest {
         vm.createNewProject()
         val id = vm.addTextLayer("Lock Test")!!
 
-        // Defaults: S=locked (true), Z/R/P=unlocked (false)
+        // Defaults: all transform locks start unlocked (false)
         assertEquals(
-            TransformLockState(stretchLocked = true, zoomLocked = false, rotationLocked = false, positionLocked = false),
+            TransformLockState(stretchLocked = false, zoomLocked = false, rotationLocked = false, positionLocked = false),
             vm.transformLocks.value
         )
 
-        // While Stretch is locked, anchored stretch must be ignored
+        // Lock Stretch -> anchored stretch must be ignored
+        vm.toggleStretchLock()
+        assertTrue(vm.transformLocks.value.stretchLocked)
         vm.transformLayerAnchoredStretch(id, 1f, 0f, 50f, 0f, 100f, 100f, 400f, 400f)
         var layer = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
         assertEquals(1f, layer.stretchX, 0.0001f)
@@ -1098,6 +1100,9 @@ class PixelForgeEngineTest {
             val dao = db.projectDao()
             val repo = ProjectRepository(context, dao)
 
+            // Wait briefly for any debounced autoSave from selectCanvasPreset above, then clear DB cleanly
+            vm.flushAutoSave()
+            kotlinx.coroutines.delay(50L)
             val existing = dao.getAllProjectsAsc().first().map { it.id }.toSet()
             if (existing.isNotEmpty()) repo.deleteProjects(existing)
 
@@ -1109,7 +1114,7 @@ class PixelForgeEngineTest {
             repo.saveDocument(doc2, thumbnailPath = null, createdAtMillis = 2000L)
             repo.saveDocument(doc3, thumbnailPath = null, createdAtMillis = 3000L)
 
-            val orderedAsc = dao.getAllProjectsAsc().first()
+            val orderedAsc = dao.getAllProjectsAsc().first().filter { it.id.startsWith("proj_") }
             assertEquals(listOf("proj_oldest", "proj_middle", "proj_newest"), orderedAsc.map { it.id })
 
             assertTrue(vm.openProjectFromHistory("proj_oldest"))
@@ -1237,22 +1242,24 @@ class PixelForgeEngineTest {
         val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
         vm.createNewProject()
 
-        // Start a new text draft and type non-blank text, then dismiss globally
+        // Start a new text draft and type non-blank text, then dismiss globally -> commits & selects new layer
         vm.startNewTextDraft()
         vm.updateDraftText("Saved Global Dismiss")
         assertTrue(vm.isInlineTextEditing.value)
 
         vm.dismissAllOverlaysAndSelection()
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
-        assertEquals(null, vm.document.value.selectedLayerId)
         assertEquals(1, vm.document.value.layers.size)
         val createdText = vm.document.value.layers.first() as TextLayer
         assertEquals("Saved Global Dismiss", createdText.text)
+        assertEquals(createdText.id, vm.document.value.selectedLayerId)
 
-        // Select layer, edit 3D + CornerPin, then dismiss globally -> edits stay & mode closes
+        // Second dismiss deselects cleanly
+        vm.dismissAllOverlaysAndSelection()
+        assertEquals(null, vm.document.value.selectedLayerId)
+
+        // Select layer, edit CornerPin, then dismiss globally -> edits stay & mode closes
         vm.selectLayer(createdText.id)
-        vm.openToolDrawer(ToolDrawerTab.THREE_D)
-        vm.updateSelectedLayer3DTransient { it.copy(rotationXDeg = 28f) }
         vm.openToolDrawer(ToolDrawerTab.CORNER_PIN)
         vm.updateSelectedLayerCornerPinTransient(createdText.id, cornerIndex = 0, deltaDxRatio = 0.12f, deltaDyRatio = 0.08f)
 
@@ -1261,7 +1268,6 @@ class PixelForgeEngineTest {
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
         assertEquals(null, vm.document.value.selectedLayerId)
         val persisted = StudioViewModel.findLayerRecursive(vm.document.value.layers, createdText.id) as TextLayer
-        assertEquals(28f, persisted.transform3D.rotationXDeg, 0.001f)
         assertEquals(0.12f, persisted.cornerPin.tlDx, 0.001f)
         assertEquals(0.08f, persisted.cornerPin.tlDy, 0.001f)
     }
@@ -1323,16 +1329,20 @@ class PixelForgeEngineTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun textWidthReflowHandleChangesWrapWidthWithoutStretchingWhenStretchLocked() {
         val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
         vm.createNewProject()
         val id = vm.addTextLayer("Responsive Wrapping Paragraph")!!
 
+        if (!vm.transformLocks.value.stretchLocked) {
+            vm.toggleStretchLock()
+        }
         assertTrue(vm.transformLocks.value.stretchLocked)
         val initial = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
         val initialWrap = initial.wrapWidthNorm
 
-        // Drag Right handle inward by -40px on a 200px box in a 400px canvas
+        // Drag Right handle inward by -40px in a 400px canvas
         vm.beginTransformTransaction()
         vm.updateSelectedTextWrapWidthTransient(
             layerId = id,
@@ -1344,11 +1354,28 @@ class PixelForgeEngineTest {
         )
         vm.endTransformTransaction()
 
-        val updated = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
-        assertEquals("stretchX must remain unstretched", 1f, updated.stretchX, 0.0001f)
-        assertNotNull("wrapWidthNorm must be set on horizontal handle drag ($initialWrap -> ${updated.wrapWidthNorm})", updated.wrapWidthNorm)
-        assertEquals(0.40f, updated.wrapWidthNorm!!, 0.001f)
-        assertTrue("Anchoring opposite edge shifts center leftward", updated.offsetXNorm < initial.offsetXNorm)
+        val afterFirstDrag = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
+        assertEquals("stretchX must remain unstretched", 1f, afterFirstDrag.stretchX, 0.0001f)
+        val firstWrap = afterFirstDrag.wrapWidthNorm
+        assertNotNull("wrapWidthNorm must be set on horizontal handle drag ($initialWrap -> $firstWrap)", firstWrap)
+        assertTrue("wrapWidthNorm should shrink below max canvas width", firstWrap!! < 0.92f)
+        assertTrue("Anchoring opposite edge shifts center leftward", afterFirstDrag.offsetXNorm < initial.offsetXNorm)
+
+        // Second -40px inward drag must reduce wrapWidthNorm by exact 40/400 = 0.10f without stretching
+        vm.beginTransformTransaction()
+        vm.updateSelectedTextWrapWidthTransient(
+            layerId = id,
+            signX = 1f,
+            screenLocalDeltaX = -40f,
+            boxWpx = firstWrap * 400f,
+            canvasWpx = 400f,
+            canvasHpx = 400f
+        )
+        vm.endTransformTransaction()
+
+        val afterSecondDrag = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
+        assertEquals("stretchX must remain unstretched", 1f, afterSecondDrag.stretchX, 0.0001f)
+        assertEquals(firstWrap - 0.10f, afterSecondDrag.wrapWidthNorm!!, 0.002f)
     }
 
     @Test
@@ -1479,6 +1506,188 @@ class PixelForgeEngineTest {
             val persistedLayer = persisted!!.layers.firstOrNull { it.id == addedId } as? TextLayer
             assertNotNull("Added text layer must exist in auto-saved document", persistedLayer)
             assertEquals("Auto Saved Layer", persistedLayer!!.text)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun autoCropped5KExportRemovesOuterBlankSpaceAndPreservesMultiObjectGaps() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+            val mediaManager = MediaStorageManager(context)
+
+            val redBoxFile = File(context.cacheDir, "autocrop_red_box.png")
+            val blueBoxFile = File(context.cacheDir, "autocrop_blue_box.png")
+            android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
+                bmp.eraseColor(Color.RED)
+                FileOutputStream(redBoxFile).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+            }
+            android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
+                bmp.eraseColor(Color.BLUE)
+                FileOutputStream(blueBoxFile).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+            }
+
+            // 1. Single small object with huge blank outer margins -> auto-cropped export must scale long edge to 5K and fill tightly
+            val singleDoc = ProjectDocument(
+                background = BackgroundConfig(checkerboardPreviewEnabled = false),
+                layers = listOf(
+                    ImageLayer(
+                        uriString = redBoxFile.absolutePath,
+                        originalWidth = 64,
+                        originalHeight = 64,
+                        scale = 0.25f
+                    )
+                )
+            )
+            val singleCropped = mediaManager.renderAutoCroppedProjectToBitmap(
+                document = singleDoc,
+                fontRenderEngine = renderEngine,
+                viewportAspectRatio = 0.6f,
+                targetLongEdge = 5120
+            )
+            assertEquals(5120, maxOf(singleCropped.width, singleCropped.height))
+            val singleCenter = singleCropped.getPixel(singleCropped.width / 2, singleCropped.height / 2)
+            assertTrue("Center of single auto-cropped export must be solid red", Color.red(singleCenter) > 200 && Color.alpha(singleCenter) > 200)
+            // Sample near top & left edges (accounting for the 2px locator AA pad): must contain opaque red pixels near bounds, not large empty margins
+            var nearEdgeOpaque = 0
+            val band = (singleCropped.width * 0.08f).toInt().coerceAtLeast(16)
+            for (y in band until singleCropped.height - band step 128) {
+                for (x in 0 until band step 16) {
+                    if (Color.alpha(singleCropped.getPixel(x, y)) > 150) nearEdgeOpaque++
+                }
+            }
+            assertTrue("Outer left margin must be tightly cropped (nearEdgeOpaque=$nearEdgeOpaque)", nearEdgeOpaque > 0)
+            singleCropped.recycle()
+
+            // 2. Two separated objects with a gap between them -> keeps exact middle gap intact while removing outer margins
+            val multiDoc = ProjectDocument(
+                background = BackgroundConfig(checkerboardPreviewEnabled = false),
+                layers = listOf(
+                    ImageLayer(
+                        uriString = redBoxFile.absolutePath,
+                        originalWidth = 64,
+                        originalHeight = 64,
+                        offsetYNorm = -0.30f,
+                        scale = 0.22f
+                    ),
+                    ImageLayer(
+                        uriString = blueBoxFile.absolutePath,
+                        originalWidth = 64,
+                        originalHeight = 64,
+                        offsetYNorm = 0.30f,
+                        scale = 0.22f
+                    )
+                )
+            )
+            val multiCropped = mediaManager.renderAutoCroppedProjectToBitmap(
+                document = multiDoc,
+                fontRenderEngine = renderEngine,
+                viewportAspectRatio = 0.7f,
+                targetLongEdge = 1024
+            )
+            val midRowY = multiCropped.height / 2
+            var middleGapOpaque = 0
+            for (x in 0 until multiCropped.width step 8) {
+                if (Color.alpha(multiCropped.getPixel(x, midRowY)) > 10) middleGapOpaque++
+            }
+            assertEquals("Gap between two separated objects must stay transparent", 0, middleGapOpaque)
+
+            val topBandPx = multiCropped.getPixel(multiCropped.width / 2, (multiCropped.height * 0.12f).toInt())
+            val bottomBandPx = multiCropped.getPixel(multiCropped.width / 2, (multiCropped.height * 0.88f).toInt())
+            assertTrue("Top object (red) must remain at top", Color.red(topBandPx) > 200 && Color.alpha(topBandPx) > 200)
+            assertTrue("Bottom object (blue) must remain at bottom", Color.blue(bottomBandPx) > 200 && Color.alpha(bottomBandPx) > 200)
+
+            multiCropped.recycle()
+            redBoxFile.delete()
+            blueBoxFile.delete()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun savedMediaListingAndShareUriReflectExportedFiles() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+            val mediaManager = MediaStorageManager(context)
+
+            val exportsDir = File(context.filesDir, "exports")
+            exportsDir.listFiles()?.forEach { it.delete() }
+
+            val doc = ProjectDocument(
+                layers = listOf(
+                    TextLayer(
+                        text = "EXPORT",
+                        fontId = repo.selectedFontId.value,
+                        fontSizeSp = 48f,
+                        colorArgb = 0xFF00C853L
+                    )
+                )
+            )
+            val result = mediaManager.exportAutoCroppedImageToAppAndGallery(
+                document = doc,
+                fontRenderEngine = renderEngine,
+                format = ExportImageFormat.PNG,
+                viewportAspectRatio = 1f,
+                targetLongEdge = 512
+            )
+            assertTrue(result.isSuccess)
+            val exported = result.getOrThrow()
+            assertTrue(exported.file.exists())
+            assertTrue(exported.width > 0 && exported.height > 0)
+
+            val savedList = mediaManager.listSavedMedia()
+            val found = savedList.firstOrNull { it.displayName == exported.file.name }
+            assertNotNull("Exported image must appear in Saved Media list", found)
+            assertEquals("PNG", found!!.formatLabel)
+            assertEquals(exported.width, found.width)
+            assertEquals(exported.height, found.height)
+            assertEquals(exported.file.length(), found.sizeBytes)
+
+            val shareUri = mediaManager.getShareUriForSavedMedia(found)
+            assertNotNull("Share URI must be generated for exported file", shareUri)
+            exported.file.delete()
+        }
+    }
+
+    @Test
+    fun unlimitedLayersAndPrivateLocalCopyWorkByDefault() {
+        runBlocking {
+            val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+            vm.createNewProject()
+
+            repeat(8) { idx ->
+                val added = vm.addTextLayer("Layer $idx")
+                assertNotNull("Adding layer #$idx should succeed with unlimited layers", added)
+            }
+            assertEquals(8, vm.document.value.layers.size)
+
+            // Importing an image copies it inside app filesDir/projects_media so deleting original gallery file preserves it
+            val galleryFile = File(context.cacheDir, "temp_gallery_${System.nanoTime()}.png")
+            val bmp = android.graphics.Bitmap.createBitmap(40, 40, android.graphics.Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(Color.MAGENTA)
+            FileOutputStream(galleryFile).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+
+            val mediaManager = MediaStorageManager(context)
+            val imported = mediaManager.importImage(
+                sourceUri = android.net.Uri.fromFile(galleryFile),
+                projectId = vm.document.value.id,
+                keepLocalCopy = true
+            )
+            assertEquals(40, imported.width)
+            assertEquals(40, imported.height)
+            assertTrue("Imported uri must live inside app private storage", imported.uriString.contains(context.filesDir.absolutePath))
+
+            // Delete original gallery file -> app's private copy remains intact
+            assertTrue(galleryFile.delete())
+            assertTrue("App private copy must survive deletion of gallery source", File(imported.uriString).exists())
+            File(imported.uriString).delete()
         }
     }
 }

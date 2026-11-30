@@ -35,14 +35,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.PermMedia
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -81,10 +79,10 @@ import com.example.compat.rememberDeviceEnvironment
 import com.example.data.ProjectEntity
 import com.example.ui.theme.CheckerDark1
 import com.example.ui.theme.CheckerDark2
-import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioCoral
 import com.example.ui.theme.StudioEmerald
+import com.example.ui.theme.StudioTeal
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -95,16 +93,14 @@ import java.util.Locale
 @Composable
 fun HomeScreen(
     projects: List<ProjectEntity>,
-    isDarkTheme: Boolean,
     statusBanner: String? = null,
     onClearBanner: () -> Unit = {},
+    onSavedMediaClick: () -> Unit = {},
     onNewProjectClick: () -> Unit,
     onOpenProject: (String) -> Unit,
     onSaveProject: (String) -> Unit = {},
     onDeleteProject: (String) -> Unit,
-    onDeleteProjects: (Set<String>) -> Unit = { ids -> ids.forEach(onDeleteProject) },
-    onToggleTheme: () -> Unit,
-    onOpenSettings: () -> Unit
+    onDeleteProjects: (Set<String>) -> Unit = { ids -> ids.forEach(onDeleteProject) }
 ) {
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy • hh:mm a", Locale.getDefault()) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -161,48 +157,18 @@ fun HomeScreen(
                         fontWeight = FontWeight.Bold
                     )
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (isSelectionMode) {
-                            IconButton(
-                                onClick = { selectedProjectIds = emptySet() },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("home_clear_selection_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Clear Selection",
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        } else {
-                            IconButton(
-                                onClick = onToggleTheme,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("theme_toggle_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                    contentDescription = if (isDarkTheme) "White Mode" else "Dark Mode",
-                                    tint = if (isDarkTheme) StudioAmber else StudioAzure
-                                )
-                            }
-                            IconButton(
-                                onClick = onOpenSettings,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("settings_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Settings,
-                                    contentDescription = "Settings",
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
+                    if (isSelectionMode) {
+                        IconButton(
+                            onClick = { selectedProjectIds = emptySet() },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("home_clear_selection_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear Selection",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }
@@ -226,6 +192,33 @@ fun HomeScreen(
                 contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalPad),
                 verticalArrangement = Arrangement.spacedBy(if (deviceEnv.compactChrome) 8.dp else 14.dp, Alignment.CenterVertically)
             ) {
+                // Saved Media Button (above New Project)
+                item {
+                    Button(
+                        onClick = onSavedMediaClick,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = StudioTeal),
+                        contentPadding = PaddingValues(horizontal = if (deviceEnv.compactChrome) 8.dp else 16.dp, vertical = if (deviceEnv.compactChrome) 10.dp else 14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (deviceEnv.compactChrome) 50.dp else 56.dp)
+                            .focusable()
+                            .testTag("saved_media_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PermMedia,
+                            contentDescription = "Saved Media",
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Saved Media",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
                 // Primary Action: New Project
                 item {
                     Button(

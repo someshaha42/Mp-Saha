@@ -50,6 +50,25 @@ data class ImportedImageMeta(
     val displayName: String
 )
 
+data class SavedMediaItem(
+    val id: String,
+    val filePath: String? = null,
+    val contentUriString: String? = null,
+    val displayName: String,
+    val width: Int,
+    val height: Int,
+    val sizeBytes: Long,
+    val formatLabel: String,
+    val modifiedAtMillis: Long
+)
+
+data class ExportedMediaResult(
+    val file: File,
+    val galleryUri: Uri?,
+    val width: Int,
+    val height: Int
+)
+
 class MediaStorageManager(private val context: Context) {
 
     suspend fun importImage(
@@ -174,6 +193,114 @@ class MediaStorageManager(private val context: Context) {
                     fontRenderEngine = fontRenderEngine,
                     targetWidth = targetWidth,
                     targetHeight = targetHeight,
+                    isNestedInGroup = false,
+                    parentOpacity = 1f,
+                    parentScale = 1f,
+                    fillMediaCache = fillMediaCache,
+                    inMemoryBitmaps = inMemoryBitmaps
+                )
+            }
+        } finally {
+            fillMediaCache.forEach { (uri, bmp) ->
+                if (bmp != null && !bmp.isRecycled && inMemoryBitmaps[uri] !== bmp) {
+                    bmp.recycle()
+                }
+            }
+            fillMediaCache.clear()
+        }
+
+        output
+    }
+
+    /**
+     * Renders all visible objects using a tight auto-crop around the combined bounding box of all
+     * non-transparent pixels while preserving exact relative positions and gaps between objects.
+     * Excludes empty outer margins and renders the cropped composition up to [targetLongEdge] (e.g. 5120px).
+     */
+    suspend fun renderAutoCroppedProjectToBitmap(
+        document: ProjectDocument,
+        fontRenderEngine: FontRenderEngine,
+        viewportAspectRatio: Float = document.canvas.ratioFloat,
+        targetLongEdge: Int = 5120,
+        inMemoryBitmaps: Map<String, Bitmap> = emptyMap()
+    ): Bitmap = withContext(Dispatchers.IO) {
+        val vpRatio = viewportAspectRatio.coerceIn(0.2f, 5f)
+        val refW = if (vpRatio >= 1f) (360f * vpRatio).roundToInt().coerceAtLeast(64) else 360
+        val refH = if (vpRatio >= 1f) 360 else (360f / vpRatio).roundToInt().coerceAtLeast(64)
+        val locW = (refW * 3).coerceIn(360, 1440)
+        val locH = (refH * 3).coerceIn(360, 1440)
+
+        val locatorBmp = renderProjectToBitmap(
+            document = document,
+            fontRenderEngine = fontRenderEngine,
+            targetWidth = locW,
+            targetHeight = locH,
+            inMemoryBitmaps = inMemoryBitmaps
+        )
+        val pixels = IntArray(locW * locH)
+        locatorBmp.getPixels(pixels, 0, locW, 0, 0, locW, locH)
+        locatorBmp.recycle()
+
+        var minX = locW
+        var minY = locH
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until locH) {
+            val rowOffset = y * locW
+            for (x in 0 until locW) {
+                val alpha = (pixels[rowOffset + x] ushr 24) and 0xFF
+                if (alpha > 3) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+
+        if (maxX < minX || maxY < minY) {
+            val (emptyW, emptyH) = scaleToLongEdge(vpRatio, min(targetLongEdge.coerceIn(64, 5120), 1024))
+            val emptyOut = Bitmap.createBitmap(emptyW, emptyH, Bitmap.Config.ARGB_8888)
+            Canvas(emptyOut).drawColor(android.graphics.Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            return@withContext emptyOut
+        }
+
+        val pMinX = (minX - 2).coerceAtLeast(0)
+        val pMinY = (minY - 2).coerceAtLeast(0)
+        val pMaxX = (maxX + 2).coerceAtMost(locW - 1)
+        val pMaxY = (maxY + 2).coerceAtMost(locH - 1)
+
+        val cropL = pMinX.toFloat() / locW.toFloat()
+        val cropT = pMinY.toFloat() / locH.toFloat()
+        val cropR = (pMaxX + 1).toFloat() / locW.toFloat()
+        val cropB = (pMaxY + 1).toFloat() / locH.toFloat()
+        val cropNormW = (cropR - cropL).coerceAtLeast(1f / locW.toFloat())
+        val cropNormH = (cropB - cropT).coerceAtLeast(1f / locH.toFloat())
+
+        val croppedPxW = (pMaxX - pMinX + 1).coerceAtLeast(1).toFloat()
+        val croppedPxH = (pMaxY - pMinY + 1).coerceAtLeast(1).toFloat()
+        val cropAspect = (croppedPxW / croppedPxH).coerceIn(0.05f, 20f)
+        val (outW, outH) = scaleToLongEdge(cropAspect, targetLongEdge.coerceIn(64, 5120))
+
+        val virtualW = (outW.toFloat() / cropNormW).roundToInt().coerceIn(outW, 65536)
+        val virtualH = (outH.toFloat() / cropNormH).roundToInt().coerceIn(outH, 65536)
+
+        val output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        canvas.drawColor(android.graphics.Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        canvas.translate(-cropL * virtualW.toFloat(), -cropT * virtualH.toFloat())
+
+        val fillMediaCache = mutableMapOf<String, Bitmap?>()
+        try {
+            for (layer in document.layers) {
+                if (!layer.visible) continue
+                renderLayerToCanvas(
+                    canvas = canvas,
+                    layer = layer,
+                    document = document,
+                    fontRenderEngine = fontRenderEngine,
+                    targetWidth = virtualW,
+                    targetHeight = virtualH,
                     isNestedInGroup = false,
                     parentOpacity = 1f,
                     parentScale = 1f,
@@ -525,8 +652,13 @@ class MediaStorageManager(private val context: Context) {
                     }
                     val isUltraHd = maxOf(targetWidth, targetHeight) >= 4000
                     val maxTextRenderPx = if (isUltraHd) 3200f else 2048f
-                    val renderScale = cumulativeScale.coerceIn(1f, (maxTextRenderPx / effPx.coerceAtLeast(1f)).coerceAtLeast(1f))
-                    if (renderScale > 1.01f) {
+                    val desiredTextPx = cumulativeScale * effPx
+                    val renderScale = if (desiredTextPx > maxTextRenderPx && effPx > 1f) {
+                        (maxTextRenderPx / effPx).coerceAtLeast(0.05f)
+                    } else {
+                        cumulativeScale.coerceAtLeast(1f)
+                    }
+                    if (kotlin.math.abs(renderScale - 1f) > 0.01f) {
                         canvas.scale(1f / renderScale, 1f / renderScale)
                     }
                     fontRenderEngine.drawTextLayerOnCanvas(
@@ -544,7 +676,7 @@ class MediaStorageManager(private val context: Context) {
                     val boxH = measured.heightPx.coerceAtLeast(48f)
                     val maxTexDim = if (isUltraHd) 2400f else 1440f
                     val maxTexCap = if (isUltraHd) 2400 else 1600
-                    val maxFullTexCap = if (isUltraHd) 2800 else 2000
+                    val maxFullTexCap = if (isUltraHd) 3400 else 2048
                     val texScale = cumulativeScale.coerceIn(1f, if (isUltraHd) 8f else 6f)
                         .coerceAtMost(maxTexDim / maxOf(boxW, boxH).coerceAtLeast(1f))
                         .coerceAtLeast(1f)
@@ -552,7 +684,7 @@ class MediaStorageManager(private val context: Context) {
                     val texH = (boxH * texScale).roundToInt().coerceIn(24, maxTexCap)
                     val glowBleed = if (layer.glowEnabled) {
                         (((layer.glowSpread * 0.25f) + (layer.glowSize * 0.75f) + 6f) * (effPx / 36f) * texScale * 1.4f)
-                            .roundToInt().coerceIn(0, 260)
+                            .roundToInt().coerceIn(0, 320)
                     } else 0
                     val accentBleed = if (layer.accent.isEnabled()) {
                         val rawBleed = when (layer.accent.mode) {
@@ -560,11 +692,11 @@ class MediaStorageManager(private val context: Context) {
                             com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.5f + 6f
                             com.example.model.LayerAccentMode.BACKGROUND,
                             com.example.model.LayerAccentMode.REVERSE_BACKGROUND ->
-                                (layer.accent.bgPadding + layer.accent.bgCornerRadius * 0.16f) * 1.5f + 8f
+                                (layer.accent.bgPadding.coerceAtLeast(0f) + layer.accent.bgCornerRadius * 0.16f) * 1.5f + 8f
                             com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowDistance + layer.accent.shadowBlur * 1.5f + 8f
                             com.example.model.LayerAccentMode.NONE -> 0f
                         }
-                        (rawBleed * (effPx / 36f) * texScale).roundToInt().coerceIn(0, 240)
+                        (rawBleed * (effPx / 36f) * texScale).roundToInt().coerceIn(0, 480)
                     } else 0
                     val totalBleed = maxOf(glowBleed, accentBleed)
                     val fullTexW = (texW + totalBleed * 2).coerceAtMost(maxFullTexCap)
@@ -700,6 +832,185 @@ class MediaStorageManager(private val context: Context) {
             val galleryUri = saveImageToMediaStore(outFile, fileName, format.mimeType)
             outFile to galleryUri
         }
+    }
+
+    suspend fun exportAutoCroppedImageToAppAndGallery(
+        document: ProjectDocument,
+        fontRenderEngine: FontRenderEngine,
+        format: ExportImageFormat,
+        viewportAspectRatio: Float = document.canvas.ratioFloat,
+        targetLongEdge: Int = 5120,
+        inMemoryBitmaps: Map<String, Bitmap> = emptyMap()
+    ): Result<ExportedMediaResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val exportsDir = File(context.filesDir, "exports")
+            if (!exportsDir.exists()) exportsDir.mkdirs()
+            val fileName = "PixelForge_${System.currentTimeMillis()}.${format.ext}"
+            val outFile = File(exportsDir, fileName)
+
+            val rendered = renderAutoCroppedProjectToBitmap(
+                document = document,
+                fontRenderEngine = fontRenderEngine,
+                viewportAspectRatio = viewportAspectRatio,
+                targetLongEdge = targetLongEdge.coerceIn(64, 5120),
+                inMemoryBitmaps = inMemoryBitmaps
+            )
+            val actualW = rendered.width.coerceAtLeast(1)
+            val actualH = rendered.height.coerceAtLeast(1)
+            val finalBitmap = if (format == ExportImageFormat.JPG) {
+                val opaque = Bitmap.createBitmap(actualW, actualH, Bitmap.Config.ARGB_8888)
+                val c = Canvas(opaque)
+                c.drawColor(android.graphics.Color.WHITE)
+                c.drawBitmap(rendered, 0f, 0f, null)
+                rendered.recycle()
+                opaque
+            } else {
+                rendered
+            }
+
+            FileOutputStream(outFile).use { stream ->
+                val compressFmt = if (format == ExportImageFormat.JPG) {
+                    Bitmap.CompressFormat.JPEG
+                } else {
+                    Bitmap.CompressFormat.PNG
+                }
+                val quality = if (format == ExportImageFormat.JPG) 98 else 100
+                finalBitmap.compress(compressFmt, quality, stream)
+            }
+            finalBitmap.recycle()
+
+            val galleryUri = saveImageToMediaStore(outFile, fileName, format.mimeType)
+            ExportedMediaResult(
+                file = outFile,
+                galleryUri = galleryUri,
+                width = actualW,
+                height = actualH
+            )
+        }
+    }
+
+    suspend fun listSavedMedia(): List<SavedMediaItem> = withContext(Dispatchers.IO) {
+        val byName = LinkedHashMap<String, SavedMediaItem>()
+        val exportsDir = File(context.filesDir, "exports")
+        if (exportsDir.exists()) {
+            exportsDir.listFiles()
+                ?.filter { f ->
+                    f.isFile && f.length() > 0L && f.extension.lowercase() in setOf("png", "jpg", "jpeg")
+                }
+                ?.forEach { file ->
+                    val (w, h) = decodeImageDimensions(file.absolutePath)
+                    val fmt = if (file.extension.equals("png", true)) "PNG" else "JPG"
+                    byName[file.name] = SavedMediaItem(
+                        id = "file:${file.absolutePath}",
+                        filePath = file.absolutePath,
+                        contentUriString = null,
+                        displayName = file.name,
+                        width = w.coerceAtLeast(1),
+                        height = h.coerceAtLeast(1),
+                        sizeBytes = file.length(),
+                        formatLabel = fmt,
+                        modifiedAtMillis = file.lastModified()
+                    )
+                }
+        }
+
+        runCatching {
+            val projection = buildList {
+                add(MediaStore.Images.Media._ID)
+                add(MediaStore.Images.Media.DISPLAY_NAME)
+                add(MediaStore.Images.Media.WIDTH)
+                add(MediaStore.Images.Media.HEIGHT)
+                add(MediaStore.Images.Media.SIZE)
+                add(MediaStore.Images.Media.MIME_TYPE)
+                add(MediaStore.Images.Media.DATE_MODIFIED)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    add(MediaStore.Images.Media.RELATIVE_PATH)
+                } else {
+                    @Suppress("DEPRECATION")
+                    add(MediaStore.Images.Media.DATA)
+                }
+            }.toTypedArray()
+
+            val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?"
+            } else {
+                @Suppress("DEPRECATION")
+                "${MediaStore.Images.Media.DATA} LIKE ?"
+            }
+            val selectionArgs = arrayOf("%PixelForge%")
+
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                "${MediaStore.Images.Media.DATE_MODIFIED} DESC"
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+                val wIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.WIDTH)
+                val hIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.HEIGHT)
+                val sizeIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
+                val mimeIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
+                val dateIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
+
+                while (cursor.moveToNext()) {
+                    val mediaId = cursor.getLong(idIdx)
+                    val contentUri = Uri.withAppendedPath(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        mediaId.toString()
+                    )
+                    val displayName = cursor.getString(nameIdx) ?: "PixelForge_$mediaId.png"
+                    val width = cursor.getInt(wIdx)
+                    val height = cursor.getInt(hIdx)
+                    val sizeBytes = cursor.getLong(sizeIdx)
+                    val mime = cursor.getString(mimeIdx) ?: ""
+                    val modifiedMillis = cursor.getLong(dateIdx) * 1000L
+                    val fmt = when {
+                        mime.contains("png", true) || displayName.endsWith(".png", true) -> "PNG"
+                        mime.contains("jpeg", true) || mime.contains("jpg", true) ||
+                            displayName.endsWith(".jpg", true) || displayName.endsWith(".jpeg", true) -> "JPG"
+                        else -> displayName.substringAfterLast('.', "PNG").uppercase()
+                    }
+                    val existing = byName[displayName]
+                    if (existing != null) {
+                        byName[displayName] = existing.copy(
+                            contentUriString = contentUri.toString(),
+                            width = if (existing.width > 1) existing.width else width.coerceAtLeast(1),
+                            height = if (existing.height > 1) existing.height else height.coerceAtLeast(1),
+                            sizeBytes = if (existing.sizeBytes > 0L) existing.sizeBytes else sizeBytes
+                        )
+                    } else {
+                        val decodedDims = if (width <= 0 || height <= 0) {
+                            decodeImageDimensions(contentUri.toString())
+                        } else {
+                            width to height
+                        }
+                        byName[displayName] = SavedMediaItem(
+                            id = "media:$mediaId",
+                            filePath = null,
+                            contentUriString = contentUri.toString(),
+                            displayName = displayName,
+                            width = decodedDims.first.coerceAtLeast(1),
+                            height = decodedDims.second.coerceAtLeast(1),
+                            sizeBytes = sizeBytes,
+                            formatLabel = fmt,
+                            modifiedAtMillis = modifiedMillis
+                        )
+                    }
+                }
+            }
+        }
+
+        byName.values.sortedByDescending { it.modifiedAtMillis }
+    }
+
+    fun getShareUriForSavedMedia(item: SavedMediaItem): Uri? {
+        val localFile = item.filePath?.let(::File)?.takeIf { it.exists() }
+        if (localFile != null) {
+            return runCatching { getShareUri(localFile) }.getOrNull()
+        }
+        return item.contentUriString?.let { Uri.parse(it) }
     }
 
     private fun saveImageToMediaStore(file: File, displayName: String, mimeType: String): Uri? {

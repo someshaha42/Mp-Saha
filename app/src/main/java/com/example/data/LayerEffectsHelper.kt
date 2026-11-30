@@ -184,9 +184,9 @@ object LayerEffectsHelper {
         } else 0f
         val accentBgPadPx = if (hasAccent && (accent.mode == LayerAccentMode.BACKGROUND || accent.mode == LayerAccentMode.REVERSE_BACKGROUND)) {
             if (accent.mode == LayerAccentMode.BACKGROUND) {
-                ((accent.bgPadding + accent.bgCornerRadius * 0.16f) * effectScale).coerceIn(0f, 120f)
+                ((accent.bgPadding + accent.bgCornerRadius * 0.16f) * effectScale).coerceIn(-36f * effectScale, 280f)
             } else {
-                (accent.bgPadding * effectScale).coerceIn(2f, 120f)
+                (accent.bgPadding * effectScale).coerceIn(2f, 240f)
             }
         } else 0f
         val accentShadowDistPx = if (hasAccent && accent.mode == LayerAccentMode.SHADOW) {
@@ -200,12 +200,12 @@ object LayerEffectsHelper {
             accent.mode == LayerAccentMode.OUTLINE || accent.mode == LayerAccentMode.REVERSE_OUTLINE ->
                 accentOutlinePx * 1.45f + 4f
             accent.mode == LayerAccentMode.BACKGROUND || accent.mode == LayerAccentMode.REVERSE_BACKGROUND ->
-                accentBgPadPx + 8f
+                accentBgPadPx.coerceAtLeast(0f) + 8f
             accent.mode == LayerAccentMode.SHADOW ->
                 accentShadowDistPx + accentShadowBlurPx * 1.45f + 8f
             else -> 0f
         }
-        val pad = ceil(maxOf(strokePx * 1.35f, glowPad, accentPad)).coerceIn(0f, 260f)
+        val pad = ceil(maxOf(strokePx * 1.35f, glowPad, accentPad)).coerceIn(0f, 320f)
         val padInt = pad.roundToInt()
 
         val outW = (w + padInt * 2).coerceIn(1, 2400)
@@ -347,12 +347,19 @@ object LayerEffectsHelper {
                     canvas.drawBitmap(filledSrc, nomLeft, nomTop, revFillPaint)
                 }
                 LayerAccentMode.BACKGROUND -> {
-                    val bgRect = RectF(
-                        nomLeft - accentBgPadPx,
-                        nomTop - accentBgPadPx,
-                        nomLeft + w + accentBgPadPx,
-                        nomTop + h + accentBgPadPx
-                    )
+                    var left = nomLeft - accentBgPadPx
+                    var top = nomTop - accentBgPadPx
+                    var right = nomLeft + w + accentBgPadPx
+                    var bottom = nomTop + h + accentBgPadPx
+                    if (right - left < 4f) {
+                        val mid = (left + right) * 0.5f
+                        left = mid - 2f; right = mid + 2f
+                    }
+                    if (bottom - top < 4f) {
+                        val mid = (top + bottom) * 0.5f
+                        top = mid - 2f; bottom = mid + 2f
+                    }
+                    val bgRect = RectF(left, top, right, bottom)
                     val corner = (accent.bgCornerRadius * effectScale).coerceIn(0f, min(bgRect.width(), bgRect.height()) * 0.5f)
                     val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColorInt }
                     canvas.drawRoundRect(bgRect, corner, corner, bgPaint)

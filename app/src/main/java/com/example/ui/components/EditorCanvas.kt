@@ -186,7 +186,6 @@ fun EditorCanvasViewport(
     onCanvasViewportSizeChanged: (Float, Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
-    val ratio = document.canvas.ratioFloat
     val selectedSet = remember(document.selectionOrder, document.selectedLayerId) {
         document.effectiveSelectionOrder.toSet()
     }
@@ -456,24 +455,20 @@ fun EditorCanvasViewport(
                             }
                         }
                 } else Modifier
-            )
-            .padding(8.dp),
+            ),
         contentAlignment = Alignment.Center
     ) {
-        val availW = maxWidth
-        val availH = maxHeight
-        val boxModifier = if (availW / availH > ratio) {
-            Modifier
-                .fillMaxHeight()
-                .aspectRatio(ratio)
-        } else {
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(ratio)
+        val highlightBorderColor = when {
+            isEyedropperActive -> StudioAmber
+            isCropMode -> StudioEmerald
+            isCornerPinMode -> StudioAzure
+            isZoomMode -> StudioAzure
+            else -> null
         }
 
         Box(
-            modifier = boxModifier
+            modifier = Modifier
+                .fillMaxSize()
                 .onSizeChanged { sz ->
                     val w = sz.width.toFloat().coerceAtLeast(1f)
                     val h = sz.height.toFloat().coerceAtLeast(1f)
@@ -490,19 +485,12 @@ fun EditorCanvasViewport(
                 .then(
                     if (!isCreatorViewActive || isPreviewMirror) {
                         Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .border(
-                                width = 1.5.dp,
-                                color = when {
-                                    isEyedropperActive -> StudioAmber
-                                    isCropMode -> StudioEmerald
-                                    isCornerPinMode -> StudioAzure
-                                    isZoomMode -> StudioAzure
-                                    else -> MaterialTheme.colorScheme.outline
-                                },
-                                shape = RoundedCornerShape(4.dp)
-                            )
                             .clipToBounds()
+                            .then(
+                                if (highlightBorderColor != null) {
+                                    Modifier.border(width = 1.5.dp, color = highlightBorderColor)
+                                } else Modifier
+                            )
                     } else Modifier
                 )
                 .testTag("editor_canvas_viewport")
@@ -1703,15 +1691,15 @@ private fun RenderCanvasLayerNode(
                                 com.example.model.LayerAccentMode.OUTLINE,
                                 com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
                                 com.example.model.LayerAccentMode.BACKGROUND,
-                                com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> (layer.accent.bgPadding + layer.accent.bgCornerRadius * 0.16f) * 1.7f + 10f
+                                com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> (layer.accent.bgPadding.coerceAtLeast(0f) + layer.accent.bgCornerRadius * 0.16f) * 1.7f + 10f
                                 com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowDistance + layer.accent.shadowBlur * 1.5f + 8f
                                 com.example.model.LayerAccentMode.NONE -> 0f
                             }
-                            (rawBleed * (effPx / 36f) * texScale).roundToInt().coerceIn(0, 200)
+                            (rawBleed * (effPx / 36f) * texScale).roundToInt().coerceIn(0, 480)
                         } else 0
                         val totalBleed = maxOf(glowBleed, accentBleed)
-                        val fullTw = (tw + totalBleed * 2).coerceAtMost(1560)
-                        val fullTh = (th + totalBleed * 2).coerceAtMost(1560)
+                        val fullTw = (tw + totalBleed * 2).coerceAtMost(2048)
+                        val fullTh = (th + totalBleed * 2).coerceAtMost(2048)
                         val rawTxtBmp = Bitmap.createBitmap(fullTw, fullTh, Bitmap.Config.ARGB_8888).also { bmp ->
                             val tc = AndroidCanvas(bmp)
                             tc.translate(fullTw / 2f, fullTh / 2f)
@@ -2550,15 +2538,15 @@ private fun renderGroupChildToAndroidCanvas(
                         com.example.model.LayerAccentMode.OUTLINE,
                         com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
                         com.example.model.LayerAccentMode.BACKGROUND,
-                        com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding * 1.7f + 10f
+                        com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> (layer.accent.bgPadding.coerceAtLeast(0f) + layer.accent.bgCornerRadius * 0.16f) * 1.7f + 10f
                         com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowDistance + layer.accent.shadowBlur * 1.5f + 8f
                         com.example.model.LayerAccentMode.NONE -> 0f
                     }
-                    (rawBleed * (effPx / 36f)).roundToInt().coerceIn(0, 180)
+                    (rawBleed * (effPx / 36f)).roundToInt().coerceIn(0, 360)
                 } else 0
                 val totalBleed = maxOf(glowBleed, accentBleed)
-                val fullTw = (tw + totalBleed * 2).coerceAtMost(1280)
-                val fullTh = (th + totalBleed * 2).coerceAtMost(1280)
+                val fullTw = (tw + totalBleed * 2).coerceAtMost(1600)
+                val fullTh = (th + totalBleed * 2).coerceAtMost(1600)
                 val tb = Bitmap.createBitmap(fullTw, fullTh, Bitmap.Config.ARGB_8888)
                 val tc = AndroidCanvas(tb)
                 tc.translate(fullTw / 2f, fullTh / 2f)

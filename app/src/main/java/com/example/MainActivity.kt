@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -9,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -16,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -26,9 +29,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.StudioViewModel
 import com.example.ui.components.FontLibrarySheet
-import com.example.ui.components.SettingsDialog
 import com.example.ui.screens.EditorScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.SavedMediaScreen
 import com.example.ui.theme.PixelForgeTheme
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -38,6 +41,9 @@ private object HomeRoute
 
 @Serializable
 private object EditorRoute
+
+@Serializable
+private object SavedMediaRoute
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,8 +70,8 @@ fun PixelForgeApp(viewModel: StudioViewModel = viewModel()) {
         }
     }
 
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val projects by viewModel.projectHistory.collectAsStateWithLifecycle()
+    val savedMediaItems by viewModel.savedMediaItems.collectAsStateWithLifecycle()
     val fonts by viewModel.fonts.collectAsStateWithLifecycle()
     val selectedFontId by viewModel.selectedFontId.collectAsStateWithLifecycle()
     val fontImportProgress by viewModel.fontImportProgress.collectAsStateWithLifecycle()
@@ -74,10 +80,10 @@ fun PixelForgeApp(viewModel: StudioViewModel = viewModel()) {
 
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
 
-    var showSettingsDialog by remember { mutableStateOf(false) }
     var showFontLibrarySheet by remember { mutableStateOf(false) }
 
     // Direct Android Photo Picker (single or multiple photos, zero permissions, no file manager)
@@ -115,7 +121,7 @@ fun PixelForgeApp(viewModel: StudioViewModel = viewModel()) {
         if (uri != null) viewModel.importAnyFontsOrArchives(listOf(uri))
     }
 
-    PixelForgeTheme(darkTheme = settings.isDarkTheme) {
+    PixelForgeTheme(darkTheme = isSystemInDarkTheme()) {
         NavHost(
             navController = navController,
             startDestination = HomeRoute
@@ -123,9 +129,12 @@ fun PixelForgeApp(viewModel: StudioViewModel = viewModel()) {
             composable<HomeRoute> {
                 HomeScreen(
                     projects = projects,
-                    isDarkTheme = settings.isDarkTheme,
                     statusBanner = statusBanner,
                     onClearBanner = { viewModel.clearBanner() },
+                    onSavedMediaClick = {
+                        viewModel.refreshSavedMedia()
+                        navController.navigate(SavedMediaRoute)
+                    },
                     onNewProjectClick = {
                         viewModel.createNewProject()
                         navController.navigate(EditorRoute)
@@ -139,9 +148,27 @@ fun PixelForgeApp(viewModel: StudioViewModel = viewModel()) {
                     },
                     onSaveProject = { viewModel.saveHistoryProjectToDevice(it) },
                     onDeleteProject = { viewModel.deleteHistoryProject(it) },
-                    onDeleteProjects = { viewModel.deleteHistoryProjects(it) },
-                    onToggleTheme = { viewModel.toggleTheme() },
-                    onOpenSettings = { showSettingsDialog = true }
+                    onDeleteProjects = { viewModel.deleteHistoryProjects(it) }
+                )
+            }
+
+            composable<SavedMediaRoute> {
+                SavedMediaScreen(
+                    items = savedMediaItems,
+                    onRefresh = { viewModel.refreshSavedMedia() },
+                    onNavigateBack = { navController.popBackStack() },
+                    onShareItem = { item ->
+                        val shareUri = viewModel.mediaManager.getShareUriForSavedMedia(item)
+                        if (shareUri != null) {
+                            val mime = if (item.formatLabel.equals("JPG", true)) "image/jpeg" else "image/png"
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = mime
+                                putExtra(Intent.EXTRA_STREAM, shareUri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share"))
+                        }
+                    }
                 )
             }
 
@@ -175,16 +202,6 @@ fun PixelForgeApp(viewModel: StudioViewModel = viewModel()) {
                     }
                 )
             }
-        }
-
-        if (showSettingsDialog) {
-            SettingsDialog(
-                settings = settings,
-                onToggleKeepLocalMediaCopy = { viewModel.setKeepLocalMediaCopy(it) },
-                onToggleUnlimitedLayers = { viewModel.setUnlimitedLayers(it) },
-                onToggleDarkTheme = { scope.launch { viewModel.settingsRepository.setDarkTheme(it) } },
-                onDismiss = { showSettingsDialog = false }
-            )
         }
 
         if (showFontLibrarySheet) {

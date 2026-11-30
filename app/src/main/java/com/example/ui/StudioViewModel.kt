@@ -13,6 +13,7 @@ import com.example.data.MediaStorageManager
 import com.example.data.ProjectDatabase
 import com.example.data.ProjectEntity
 import com.example.data.ProjectRepository
+import com.example.data.SavedMediaItem
 import com.example.data.SettingsRepository
 import com.example.fonts.FontDiagnosticsSnapshot
 import com.example.fonts.FontImportProgress
@@ -289,6 +290,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _isEditingFillMedia = MutableStateFlow(false)
     val isEditingFillMedia: StateFlow<Boolean> = _isEditingFillMedia.asStateFlow()
 
+    private val _canvasViewportSizePx = MutableStateFlow(360f to 640f)
+    val canvasViewportSizePx: StateFlow<Pair<Float, Float>> = _canvasViewportSizePx.asStateFlow()
+
+    private val _savedMediaItems = MutableStateFlow<List<SavedMediaItem>>(emptyList())
+    val savedMediaItems: StateFlow<List<SavedMediaItem>> = _savedMediaItems.asStateFlow()
+
     private var autoSaveThumbJob: Job? = null
     private var hasSavedCurrentProjectOnce = false
 
@@ -306,6 +313,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _draftTextStyle.value = _draftTextStyle.value.copy(fontId = fontRepository.selectedFontId.value)
             syncPinnedFonts()
             refreshDiagnostics(includeDetails = false)
+            refreshSavedMedia()
+        }
+    }
+
+    fun updateCanvasViewportSize(widthPx: Float, heightPx: Float) {
+        if (widthPx > 1f && heightPx > 1f) {
+            _canvasViewportSizePx.value = widthPx to heightPx
+        }
+    }
+
+    fun refreshSavedMedia() {
+        viewModelScope.launch {
+            _savedMediaItems.value = mediaManager.listSavedMedia()
         }
     }
 
@@ -812,22 +832,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val thumbPath = mediaManager.saveProjectThumbnail(doc, fontRenderEngine)
             projectRepository.saveDocument(doc, thumbPath)
             val s = settings.value
-            val (targetW, targetH) = MediaStorageManager.computeTargetResolution(
-                canvas = doc.canvas,
-                preset = s.exportResolutionPreset,
-                customWidth = s.exportCustomWidth,
-                customHeight = s.exportCustomHeight
-            )
-            val res = mediaManager.exportImageToAppAndGallery(
+            val (vpW, vpH) = _canvasViewportSizePx.value
+            val vpRatio = (vpW / vpH.coerceAtLeast(1f)).coerceIn(0.2f, 5f)
+            val targetLongEdge = when (s.exportResolutionPreset) {
+                ExportResolutionPreset.RES_5K -> 5120
+                ExportResolutionPreset.RES_4K -> 3840
+                ExportResolutionPreset.RES_2K -> 2048
+                ExportResolutionPreset.CUSTOM -> maxOf(s.exportCustomWidth, s.exportCustomHeight).coerceIn(64, 5120)
+            }
+            val res = mediaManager.exportAutoCroppedImageToAppAndGallery(
                 document = doc,
                 fontRenderEngine = fontRenderEngine,
                 format = s.exportFormat,
-                targetWidth = targetW,
-                targetHeight = targetH
+                viewportAspectRatio = vpRatio,
+                targetLongEdge = targetLongEdge
             )
-            res.onSuccess { (_, galleryUri) ->
-                val dest = if (galleryUri != null) "Pictures/PixelForge" else "App Exports"
-                _statusBanner.value = "Saved \"${doc.title}\" (${s.exportFormat.label}) to $dest"
+            res.onSuccess { exported ->
+                val dest = if (exported.galleryUri != null) "Pictures/PixelForge" else "App Exports"
+                _statusBanner.value = "Saved \"${doc.title}\" (${exported.width}×${exported.height}px ${s.exportFormat.label}) to $dest"
+                refreshSavedMedia()
             }.onFailure { err ->
                 _statusBanner.value = err.localizedMessage ?: "Save failed"
             }
@@ -942,12 +965,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         triggerAutoSave(next)
     }
 
-    private fun canAddLayer(extraCount: Int = 1): Boolean {
-        if (settings.value.unlimitedLayers) return true
-        if (_document.value.layers.size + extraCount <= 5) return true
-        _statusBanner.value = "Layer limit (5) reached. Enable Unlimited Layers in Settings."
-        return false
-    }
+    private fun canAddLayer(extraCount: Int = 1): Boolean = true
 
     fun selectLayer(layerId: String?) {
         endTransformTransaction()
@@ -1075,14 +1093,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val doc = _document.value
             val staged = mutableListOf<PendingImportPhoto>()
             for (uri in uris) {
-                if (!settings.value.unlimitedLayers && doc.layers.size + _pendingCropQueue.value.size + staged.size >= 5) {
-                    _statusBanner.value = "Layer limit (5) reached."
-                    break
-                }
                 val meta = mediaManager.importImage(
                     sourceUri = uri,
                     projectId = doc.id,
-                    keepLocalCopy = settings.value.keepLocalMediaCopy
+                    keepLocalCopy = true
                 )
                 val bmp = mediaManager.decodeRgba8888Bitmap(meta.uriString, maxDimension = null)
                 if (bmp != null) {
@@ -1145,14 +1159,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val decodedMap = _imageBitmaps.value.toMutableMap()
 
             for (uri in uris) {
-                if (!settings.value.unlimitedLayers && doc.layers.size + importedLayers.size >= 5) {
-                    _statusBanner.value = "Layer limit (5) reached."
-                    break
-                }
                 val meta = mediaManager.importImage(
                     sourceUri = uri,
                     projectId = doc.id,
-                    keepLocalCopy = settings.value.keepLocalMediaCopy
+                    keepLocalCopy = true
                 )
                 val bmp = mediaManager.decodeRgba8888Bitmap(meta.uriString, maxDimension = null)
                 if (bmp != null) {
@@ -1947,7 +1957,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val meta = mediaManager.importImage(
                 sourceUri = uri,
                 projectId = doc.id,
-                keepLocalCopy = settings.value.keepLocalMediaCopy
+                keepLocalCopy = true
             )
             val bmp = mediaManager.decodeRgba8888Bitmap(meta.uriString, maxDimension = null)
             if (bmp != null) {
@@ -2720,7 +2730,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val meta = mediaManager.importImage(
                 sourceUri = uri,
                 projectId = doc.id,
-                keepLocalCopy = settings.value.keepLocalMediaCopy
+                keepLocalCopy = true
             )
             val bmp = mediaManager.decodeRgba8888Bitmap(meta.uriString, maxDimension = null)
             if (bmp != null) {
@@ -2768,30 +2778,33 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 customHeight = safeCustomH
             )
             val doc = _document.value
-            val (targetW, targetH) = MediaStorageManager.computeTargetResolution(
-                canvas = doc.canvas,
-                preset = preset,
-                customWidth = safeCustomW,
-                customHeight = safeCustomH
-            )
+            val (vpW, vpH) = _canvasViewportSizePx.value
+            val vpRatio = (vpW / vpH.coerceAtLeast(1f)).coerceIn(0.2f, 5f)
+            val targetLongEdge = when (preset) {
+                ExportResolutionPreset.RES_5K -> 5120
+                ExportResolutionPreset.RES_4K -> 3840
+                ExportResolutionPreset.RES_2K -> 2048
+                ExportResolutionPreset.CUSTOM -> maxOf(safeCustomW, safeCustomH).coerceIn(64, 5120)
+            }
             val thumbPath = mediaManager.saveProjectThumbnail(doc, fontRenderEngine)
             projectRepository.saveDocument(doc, thumbPath)
 
-            val res = mediaManager.exportImageToAppAndGallery(
+            val res = mediaManager.exportAutoCroppedImageToAppAndGallery(
                 document = doc,
                 fontRenderEngine = fontRenderEngine,
                 format = format,
-                targetWidth = targetW,
-                targetHeight = targetH,
+                viewportAspectRatio = vpRatio,
+                targetLongEdge = targetLongEdge,
                 inMemoryBitmaps = _imageBitmaps.value
             )
-            res.onSuccess { (file, galleryUri) ->
-                val destText = if (galleryUri != null) "Pictures/PixelForge" else "App Exports"
+            res.onSuccess { exported ->
+                val destText = if (exported.galleryUri != null) "Pictures/PixelForge" else "App Exports"
                 _exportFeedback.value = ExportFeedbackState.Success(
-                    file = file,
-                    message = "Saved ${format.label} (${targetW}×${targetH}px) to $destText",
+                    file = exported.file,
+                    message = "Saved ${format.label} (${exported.width}×${exported.height}px) to $destText",
                     shareImmediately = shareImmediately
                 )
+                refreshSavedMedia()
             }.onFailure { err ->
                 _exportFeedback.value = ExportFeedbackState.Error(err.localizedMessage ?: "Export failed")
             }
